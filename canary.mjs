@@ -1,10 +1,12 @@
-import {preflight,launchOptions,VERSION,CHECKS,functionalPass} from './policy.mjs';
+import {selectEngine,launchOptions,VERSION,CHECKS,functionalPass} from './policy.mjs';
+import {diagnose} from './diagnose.mjs';
 import {fileCheck,fixtureAllowed,fixture,FIXTURE_URL,BLOCKED_URL,blockVerified} from './checks.mjs';
 import {createHash} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
-const gate=preflight();
-if(gate!=='PASS'){console.log(JSON.stringify({version:VERSION,status:'BLOCKED',reason:gate,functional_pass:false,production_go:false}));process.exit(2);}
-const result={version:VERSION,engine:'chromium',sandbox_assurance:'UNVERIFIED',production_go:false,node:process.versions.node,checks:Object.fromEntries(CHECKS.map(k=>[k,'NOT_RUN'])),scope:'synthetic-only'};
+const engine=selectEngine(process.argv.slice(2));
+const diagnostic=diagnose(engine);
+if(diagnostic.status!=='PREFLIGHT_PASS'){console.log(JSON.stringify({...diagnostic,functional_pass:false,checks:Object.fromEntries(CHECKS.map(k=>[k,'NOT_RUN']))}));process.exit(2);}
+const result={version:VERSION,engine,namespace_probe:diagnostic.namespace_probe,sandbox_assurance:'UNVERIFIED',production_go:false,node:process.versions.node,checks:Object.fromEntries(CHECKS.map(k=>[k,'NOT_RUN'])),scope:'synthetic-only'};
 const start=performance.now();let browser;
 function fail(name,error){result.checks[name]='FAIL';result.failure_stage??=name;if(error)console.error(name,String(error.message??error).split('\n').filter(line=>!line.includes('<launching>')).slice(-12).join('\n').slice(-2000));}
 async function check(name,fn){try{if(await fn()){result.checks[name]='PASS';return true;}fail(name);}catch(e){fail(name,e);}return false;}
@@ -12,7 +14,7 @@ await check('file_write_read_delete',fileCheck);
 let stage='playwright';
 try{
  const pw=await import('playwright');result.checks[stage]='PASS';
- stage='browser_launch';browser=await pw.chromium.launch(launchOptions());result.checks[stage]='PASS';
+ stage='browser_launch';browser=await pw[engine].launch(launchOptions(engine));result.checks[stage]='PASS';
  stage='context_setup';
  const opts={serviceWorkers:'block',viewport:{width:800,height:600},acceptDownloads:false};
  const a=await browser.newContext(opts),b=await browser.newContext(opts);
