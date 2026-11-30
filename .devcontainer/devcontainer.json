@@ -1,0 +1,7 @@
+{
+  "name": "BrowserEngine development canary",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "remoteUser": "node",
+  "forwardPorts": [],
+  "postCreateCommand": "npm install --ignore-scripts && npm test"
+}
