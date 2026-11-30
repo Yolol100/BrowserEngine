@@ -1,0 +1,17 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {fileCheck,fixtureAllowed} from './checks.mjs';
+import {preflight,launchOptions} from './policy.mjs';
+const valid={env:{CODESPACES:'true',CANARY_BUDGET_CONFIRMED:'yes'},uid:1000,platform:'linux'};
+test('file create/read/delete',async()=>assert.equal(await fileCheck(),true));
+test('fixed fixture URLs accepted',()=>{assert.equal(fixtureAllowed('https://browserengine.invalid/'),true);assert.equal(fixtureAllowed('https://browserengine.invalid/form'),true)});
+test('external and altered URLs rejected',()=>{for(const u of ['https://example.com/','http://browserengine.invalid/','https://browserengine.invalid/?x=1','https://browserengine.invalid.evil/','file:///etc/passwd','http://127.0.0.1/']) assert.equal(fixtureAllowed(u),false)});
+test('valid preflight',()=>assert.equal(preflight(valid),'PASS'));
+test('outside Codespaces blocked',()=>assert.equal(preflight({...valid,env:{CANARY_BUDGET_CONFIRMED:'yes'}}),'NOT_CODESPACES'));
+test('budget confirmation required',()=>assert.equal(preflight({...valid,env:{CODESPACES:'true'}}),'BUDGET_NOT_CONFIRMED'));
+test('root blocked',()=>assert.equal(preflight({...valid,uid:0}),'NON_ROOT_LINUX_REQUIRED'));
+test('unknown uid blocked',()=>assert.equal(preflight({...valid,uid:null}),'NON_ROOT_LINUX_REQUIRED'));
+test('other platform blocked',()=>assert.equal(preflight({...valid,platform:'win32'}),'NON_ROOT_LINUX_REQUIRED'));
+test('sandbox explicitly required, no custom args',()=>assert.deepEqual(launchOptions(),{headless:true,chromiumSandbox:true,timeout:15000}));
+test('CLI fails closed before importing browser',()=>{const r=spawnSync(process.execPath,['canary.mjs'],{env:{...process.env,CODESPACES:'false'},encoding:'utf8',timeout:5000});assert.equal(r.status,2);assert.equal(JSON.parse(r.stdout).reason,'NOT_CODESPACES')});
