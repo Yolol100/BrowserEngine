@@ -11,3 +11,11 @@ test-results/
 .auth/
 playwright/.auth/
 storage-state*.json
+
+# Additional local-only credential, dependency and log protections
+vendor/
+logs/
+.secrets/
+auth.json
+composer-auth.json
+credentials.local.json
