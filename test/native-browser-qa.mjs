@@ -117,8 +117,8 @@ try{
  receipt.status="PASS_NATIVE_CLI_ISOLATED";
  if(publicExample){
   phase="public_read";
-  const publicUrl="https://example.com/",file=path.join(state,"public-task.json");
-  fs.writeFileSync(file,JSON.stringify({mode:"public-read",url:publicUrl,title:"Example Domain",marker:"Example Domain"}),{flag:"wx",mode:0o600});
+  const publicUrl="https://www.iana.org/help/example-domains",file=path.join(state,"public-task.json");
+  fs.writeFileSync(file,JSON.stringify({mode:"public-read",url:publicUrl,title:"Example Domains",marker:"Example Domains"}),{flag:"wx",mode:0o600});
   const inspect=()=>worker.evaluate(async url=>{
    const tabs=await chrome.tabs.query({}),groups=await chrome.tabGroups.query({});
    const matching=tabs.filter(x=>x.url===url),sentinel=tabs.find(x=>x.title==="WA untouched QA sentinel");
@@ -134,7 +134,7 @@ try{
    }
   },file);
   const last=await inspect(),r=result.result;
-  const textVerified=typeof r.content==="string"&&r.content.includes("Example Domain");
+  const textVerified=typeof r.content==="string"&&r.content.includes("Example Domains");
   receipt.publicRead={status:r.status,reason:r.reason??null,checks:r.checks??[],exitCode:result.code,textVerified,pendingCleared:r.pendingCleared===true,transportClosed:r.transportClosed===true,physical:{created:!!opened,closed:!!opened&&last.tasks.length===0,background:!foreground,sentinelPreserved:last.sentinel?.id===base.sentinel.id&&last.sentinel.active,groupRemoved:!!opened&&!last.groups.includes(opened.groupId)&&last.groups.length===initial.groups.length}};
   if(result.code!==0){
    receipt.publicRead.readDiagnostic=r.readDiagnostic??null;
@@ -143,7 +143,7 @@ try{
    const page=context.pages().find(p=>p.url()===publicUrl);
    if(page)receipt.publicRead.independent=await page.evaluate(()=>{
     const text=document.body?.innerText??"",plain=document.body?.textContent??"";
-    return {ready:document.readyState,textLength:text.length,plainLength:plain.length,markerFound:text.includes("Example Domain"),plainMarkerFound:plain.includes("Example Domain"),headings:[...document.querySelectorAll("h1,h2")].slice(0,3).map(x=>(x.textContent??"").slice(0,80))};
+    return {ready:document.readyState,textLength:text.length,plainLength:plain.length,markerFound:text.includes("Example Domains"),plainMarkerFound:plain.includes("Example Domains"),headings:[...document.querySelectorAll("h1,h2")].slice(0,3).map(x=>(x.textContent??"").slice(0,80))};
    });
   }
   assert.equal(result.code,0,r.reason||"PUBLIC_READ_FAILED");
