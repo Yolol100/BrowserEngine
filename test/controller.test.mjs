@@ -22,9 +22,10 @@ function backend(fault=""){
   if(name==="eval")return {value:{...p}};
   if(name==="snapshot")return {text:title};
   if(name==="hover"){p.moves++;if(fault==="stop")stopped=true;return {};}
-  if(name==="fill"){p.input=fault==="fill"?"":FIXTURE_TEXT;return {};}
-  if(name==="click"){if(fault==="uncertain")throw Error("RPC_OUTCOME_UNCERTAIN");p.clicks+=fault==="click"?2:1;p.result=FIXTURE_TEXT;return {};}
-  if(name==="scroll"){p.scroll=fault==="scroll"?0:400;p.wheels++;return {};}
+  if(name==="fill"){p.input=fault==="fill"?"":a.value;return {};}
+  if(name==="click"){if(fault==="uncertain")throw Error("RPC_OUTCOME_UNCERTAIN");p.clicks+=fault==="click"?2:1;p.result=p.input;return {};}
+  if(name==="scroll"){p.scroll=fault==="scroll"?0:p.scroll+a.deltaY;p.wheels++;return {};}
+  if(name==="handoff")return {tab:55,outcome:fault==="handoff"?"timeout":"continued"};
   throw Error("UNEXPECTED_TOOL");
  };
  return {calls,call,stop:()=>stopped};
@@ -39,3 +40,19 @@ test("STOP prevents all calls",async()=>{const b=backend();const out=await runFi
 test("exclusive lease rejects overlap and stale generation",async()=>{const l=new TaskLease();let release,old;const first=l.run("tab",c=>{old=c;return new Promise(r=>{release=r});});await assert.rejects(l.run("tab",()=>{}),/LEASE_BUSY/);release();await first;assert.throws(old,/STALE_LEASE/);await l.run("tab",async c=>c());});
 
 test("failed click is not counted as a verified step",async()=>{const {out}=await run("click");assert(!out.checks.includes("click"));});
+
+test("typed plan executes repeated actions and pauses only on external confirmation",async()=>{
+ const b=backend(),plan={mode:"fixture-interactive",actions:[{action:"type",value:"one"},{action:"click"},{action:"pause",timeoutMs:1000},{action:"type",value:"two"},{action:"click"},{action:"scroll",deltaY:200}]};let pauses=0;
+ const r=await runFixture({spec:{...spec,plan},call:b.call,stop:b.stop,pauseGate:async ms=>{assert.equal(ms,1000);assert.equal(b.calls.filter(x=>x.name==="click").length,1);pauses++;return {resumed:true}}});
+ assert.equal(r.status,"PASS_RELAY_FIXTURE");assert.equal(r.pauseCount,1);assert.equal(pauses,1);assert.deepEqual(r.checks,["navigate","type","click","pause","type","click","scroll"]);
+});
+test("pause refusal preserves task and prevents later input",async()=>{
+ const b=backend(),plan={mode:"fixture-interactive",actions:[{action:"pause",timeoutMs:1000},{action:"click"}]};
+ const r=await runFixture({spec:{...spec,plan},call:b.call,pauseGate:async()=>{throw Error("PAUSE_EXPIRED")}});
+ assert.equal(r.status,"PRESERVED_NO_REPLAY");assert.equal(r.reason,"PAUSE_EXPIRED");assert(!b.calls.some(x=>x.name==="click"||x.name==="tabs"&&x.a.action==="close"));
+});
+test("native handoff requires explicit scope and continued result, never timeout replay",async()=>{
+ const plan={mode:"fixture-interactive",actions:[{action:"handoff",timeoutSeconds:5},{action:"snapshot"}]};
+ assert.throws(()=>taskSpec({...spec,plan}),/INVALID_FIXTURE_PLAN/);
+ for(const fault of ["","handoff"]){const b=backend(fault);const r=await runFixture({spec:{...spec,plan,allowHandoff:true},call:b.call});assert.equal(r.status,fault?"PRESERVED_NO_REPLAY":"PASS_RELAY_FIXTURE");assert.equal(b.calls.filter(x=>x.name==="handoff").length,1);if(fault)assert(!b.calls.some(x=>x.name==="snapshot"||x.name==="tabs"&&x.a.action==="close"));else assert.equal(r.handoffCount,1)}
+});

@@ -1,4 +1,5 @@
 import { TaskLease } from "./lease.mjs";
+import { defaultFixturePlan,parseFixturePlan } from "./interaction-plan.mjs";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 export const BROWSE_PIN=Object.freeze(JSON.parse(readFileSync(new URL("../upstream.lock.json",import.meta.url),"utf8")).engine);
@@ -16,8 +17,10 @@ export function parsePublicTask(task){
  check(u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(u.hostname)&&!/\.(?:local|localhost|internal|lan|home|test|invalid|example|onion|arpa)$/.test(u.hostname),"PUBLIC_HTTPS_REQUIRED");
  return Object.freeze({mode:"public-read",url:u.href,title:task.title,marker:task.marker});
 }
-export function taskSpec({url,title,browserId,sessionId,buildId,relayPort,relayInstance,relayPid,request}){
+export function taskSpec({url,title,browserId,sessionId,buildId,relayPort,relayInstance,relayPid,request,plan,allowHandoff=false}){
  const publicTask=request===undefined?null:parsePublicTask(request);
+ check(!(publicTask&&plan!==undefined),"PUBLIC_TASK_INTERACTION_REFUSED");
+ const fixturePlan=publicTask?null:plan===undefined?defaultFixturePlan:parseFixturePlan(plan,{allowHandoff}).actions;
  const u=new URL(publicTask?publicTask.url:url);
  check(/^wa-[a-f0-9]{24}$/.test(sessionId),"FIXTURE_IDENTITY");
  if(!publicTask){
@@ -27,7 +30,7 @@ export function taskSpec({url,title,browserId,sessionId,buildId,relayPort,relayI
  check(typeof browserId==="string"&&/^[A-Za-z0-9._-]{1,128}$/.test(browserId),"BROWSER_ID_REQUIRED");
  check(buildId===BROWSE_PIN.buildId,"REVIEWED_BUILD_REQUIRED");
  check(Number.isInteger(relayPort)&&relayPort>=1024&&relayPort<=65535&&String(relayPort)!==u.port&&typeof relayInstance==="string"&&relayInstance.length>0&&Number.isSafeInteger(relayPid)&&relayPid>0,"RELAY_IDENTITY_REQUIRED");
- return Object.freeze({url:u.href,origin:u.origin,title:publicTask?publicTask.title:title,browserId,sessionId,group:"WA QA "+sessionId,buildId,relayPort,relayInstance,relayPid,publicTask});
+ return Object.freeze({url:u.href,origin:u.origin,title:publicTask?publicTask.title:title,browserId,sessionId,group:"WA QA "+sessionId,buildId,relayPort,relayInstance,relayPid,publicTask,fixturePlan});
 }
 const proofExpression='({url:location.href,title:document.title,doc:performance.timeOrigin,marker:document.querySelector("#wa-marker")?.textContent,moves:Number(document.body.dataset.moves||0),clicks:Number(document.body.dataset.clicks||0),wheels:Number(document.body.dataset.wheels||0),input:document.querySelector("#field")?.value,result:document.querySelector("#result")?.textContent,scroll:document.scrollingElement?.scrollTop})';
 const publicProofExpression='({url:location.href,title:document.title,doc:performance.timeOrigin})';
@@ -37,7 +40,7 @@ function proof(p,s,doc){
  check(p&&p.url===s.url&&p.title===s.title&&p.marker===s.sessionId&&Number.isFinite(p.doc)&&(doc===undefined||p.doc===doc),"DOCUMENT_CHANGED");
  check([p.moves,p.clicks,p.wheels].every(n=>Number.isSafeInteger(n)&&n>=0)&&Number.isFinite(p.scroll),"WITNESS_MISSING");return p;
 }
-export async function runTask({call,spec,stop=()=>false,record=()=>{}}){
+export async function runTask({call,spec,stop=()=>false,record=()=>{},pauseGate}){
  const s=taskSpec(spec);
  return lease.run(s.browserId,async assertLease=>{
   let dispatched=false,phase="preflight",tab,target,doc,last,content;
@@ -91,11 +94,18 @@ export async function runTask({call,spec,stop=()=>false,record=()=>{}}){
      throw Error("PUBLIC_TEXT_UNVERIFIED");
     });
    }else{
-   await step("snapshot",async()=>{const r=await invoke("snapshot",{tab,frames:false});check(typeof r.text==="string"&&r.text.includes(s.title),"SNAPSHOT_UNVERIFIED");return r;});
-   await step("move",async()=>invoke("hover",{tab,selector:"#go",timeout:5000}),({before,after})=>{check(after.moves>before.moves,"MOVE_NOT_VERIFIED");});
-   await step("type",async()=>invoke("fill",{tab,selector:"#field",value:FIXTURE_TEXT,timeout:5000}),({after})=>{check(after.input===FIXTURE_TEXT,"TYPE_NOT_VERIFIED");});
-   await step("click",async()=>invoke("click",{tab,selector:"#go",timeout:5000}),({before,after})=>{check(after.clicks===before.clicks+1&&after.result===FIXTURE_TEXT,"CLICK_NOT_VERIFIED");});
-   await step("scroll",async()=>invoke("scroll",{tab,deltaY:400,timeout:5000}),({before,after})=>{check(after.scroll>before.scroll,"SCROLL_NOT_VERIFIED");receipt.wheelWitness=after.wheels>before.wheels;});
+   for(const action of s.fixturePlan){
+    switch(action.action){
+    case "snapshot":await step("snapshot",async()=>{const r=await invoke("snapshot",{tab,frames:false});check(typeof r.text==="string"&&r.text.includes(s.title),"SNAPSHOT_UNVERIFIED");return r;});break;
+    case "move":await step("move",async()=>invoke("hover",{tab,selector:"#go",timeout:5000}),({before,after})=>{check(after.moves>before.moves,"MOVE_NOT_VERIFIED");});break;
+    case "type":await step("type",async()=>invoke("fill",{tab,selector:"#field",value:action.value,timeout:5000}),({after})=>{check(after.input===action.value,"TYPE_NOT_VERIFIED");});break;
+    case "click":await step("click",async()=>invoke("click",{tab,selector:"#go",timeout:5000}),({before,after})=>{check(after.clicks===before.clicks+1&&after.result===before.input,"CLICK_NOT_VERIFIED");});break;
+    case "scroll":await step("scroll",async()=>invoke("scroll",{tab,deltaY:action.deltaY,timeout:5000}),({before,after})=>{check(after.scroll>before.scroll&&after.wheels>before.wheels,"SCROLL_NOT_VERIFIED");receipt.wheelWitness=true;});break;
+    case "pause":await step("pause",async()=>{check(typeof pauseGate==="function","PAUSE_GATE_REQUIRED");const p=await pauseGate(action.timeoutMs);check(p?.resumed===true,"RESUME_NOT_CONFIRMED");return p;},({before,after})=>{check(["moves","clicks","wheels","input","result","scroll"].every(k=>before[k]===after[k]),"PAUSED_DOCUMENT_CHANGED");receipt.pauseCount=(receipt.pauseCount??0)+1;});break;
+    case "handoff":await step("handoff",async()=>{const r=await invoke("handoff",{tab,message:"Synthetic Webactueel QA: review this test tab, then click Continue.",timeoutSeconds:action.timeoutSeconds});check(r.outcome==="continued"&&r.tab===tab,"HUMAN_CONTINUE_REQUIRED");return r;},()=>{receipt.handoffCount=(receipt.handoffCount??0)+1;});break;
+    default:throw Error("UNKNOWN_ACTION");
+    }
+   }
    }
    phase="close";save();await own();await readProof();guard();
    const closed=await invoke("tabs",{action:"close",tab});

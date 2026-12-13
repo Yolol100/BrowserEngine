@@ -6,7 +6,7 @@ const check=(ok,code)=>{if(!ok)throw Error(code);};
 const VERSION=JSON.parse(readFileSync(new URL("../package.json",import.meta.url),"utf8")).version;
 const MAX_FRAME=4*1024*1024;
 // A single, bounded local stdio connection. Unknown effects permanently poison this client.
-export async function connectBrowse(executable,{env={},stop=()=>false,requestTimeout=30000,spawnProcess=spawn}={}){
+export async function connectBrowse(executable,{env={},stop=()=>false,requestTimeout=30000,spawnProcess=spawn,allowHandoff=false,fixtureDiagnostic}={}){
   check(isAbsolute(executable)&&!stop(),"LOCAL_EXECUTABLE_REQUIRED");
   let child;
   try{
@@ -93,12 +93,18 @@ export async function connectBrowse(executable,{env={},stop=()=>false,requestTim
     const listed=await request("tools/list",{});check(Array.isArray(listed?.tools),"MCP_TOOL_LIST_REQUIRED");
     const schema=new Map(listed.tools.map(t=>[t.name,t.inputSchema?.properties||{}]));
     check(requiredTools.every(t=>schema.has(t)),"MCP_CONTRACT_CHANGED");
+    if(allowHandoff)check(["tab","message","timeoutSeconds"].every(k=>Object.hasOwn(schema.get("handoff")??{},k)),"HANDOFF_CONTRACT_CHANGED");
     check(["action","id","group","browser","allowedOrigins","keepOpen","tab"].every(k=>Object.hasOwn(schema.get("tabs"),k))&&["snapshot","hover","fill","click","scroll","eval"].every(k=>Object.hasOwn(schema.get(k),"tab"))&&Object.hasOwn(schema.get("eval"),"expression"),"MCP_SCHEMA_CHANGED");
     const call=async(name,args={})=>{
-      check(requiredTools.includes(name),"TOOL_NOT_ALLOWED");
+      check(requiredTools.includes(name)||(allowHandoff&&name==="handoff"),"TOOL_NOT_ALLOWED");
       const r=await request("tools/call",{name,arguments:args});
       if(name==="snapshot"&&r?.isError!==true&&Array.isArray(r?.content)&&r.content.length===1&&r.content[0].type==="text"&&typeof r.content[0].text==="string"&&r.content[0].text.length<=1000000)return {text:r.content[0].text};
       if(r?.isError===true||!r?.structuredContent||typeof r.structuredContent!=="object"||Array.isArray(r.structuredContent)){
+        if(typeof fixtureDiagnostic==="function"){
+          const message=Array.isArray(r?.content)?r.content.filter(x=>x.type==="text"&&typeof x.text==="string").map(x=>x.text).join(" ").slice(0,8000):"";
+          const classes=[["ELEMENT_UNSTABLE",/keeps moving|animating|not stable/i],["ELEMENT_COVERED",/can.t reach|on top of|hit.test|covered/i],["ELEMENT_HIDDEN",/not visible|no visible box/i],["DOCUMENT_DETACHED",/document changed|detaching|notconnected/i],["ACTION_TIMEOUT",/timed? out|timeout|deadline/i],["BACKGROUND_OR_FOCUS",/background|hidden|focus/i],["DEBUGGER_OR_PROTOCOL",/debugger|cdp|protocol error/i],["REFUSED",/refus|blocked|handoff|read.only/i]];
+          fixtureDiagnostic({tool:name,code:classes.find(x=>x[1].test(message))?.[0]??(r?.isError===true?"UNCLASSIFIED_ERROR":"UNSTRUCTURED_RESPONSE"),isError:r?.isError===true});
+        }
         fail("MCP_EFFECT_UNVERIFIED");throw Error("MCP_EFFECT_UNVERIFIED");
       }
       return r.structuredContent;

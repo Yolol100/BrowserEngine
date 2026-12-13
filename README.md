@@ -65,3 +65,25 @@ node src/daily-public-read.mjs --scope-confirmed --task <absolute-public-task-js
 It requires the existing approved daily connection, one Chrome window, no STOP or unfinished Browse task, no known active legacy task or matching preserved legacy group, the pinned binary and the exact paired browser. It starts its own loopback relay, reconnects without pairing again, checks the task document and origin, independently witnesses the one-tab physical group and original tabs, and returns bounded content only after exact cleanup and lock release. In a collapsed task group Chrome UI Automation may omit the child from the visible tab count; the uniquely named physical group must still report exactly one tab and all pre-existing tab identities must be preserved.
 
 This is a public-read development candidate, not unrestricted daily browser control. Do not use signed-in or private pages, arbitrary scripts, interactive actions or simultaneous legacy tasks. The legacy state check is not an atomic lock shared with the old Playwright router. Handoff, human takeover, pause/resume and broader task/recovery acceptance remain unverified. The original Playwright route and main branch remain unchanged.
+
+
+## Daily Chrome synthetic interaction development (not general release)
+
+The existing daily runner also accepts an explicitly scoped synthetic test plan:
+
+```powershell
+node src/daily-public-read.mjs --scope-confirmed --fixture-task <absolute-json-file>
+node test/daily-interactive-qa.mjs --scope-confirmed --pause-only
+```
+
+The fixture plan is a bounded typed list of snapshot, move, type, click, scroll and pause actions against only the runner's own unique loopback document. No arbitrary site, selector, script, account or submission is admitted. The pause gate requires an exact session-bound fresh local resume signal; timeout, STOP, wrong signal or changed document refuses continuation. The separate QA operator simulates a resume and attempts one overlapping Browse task. The controller has opt-in native handoff support at the source level; actual user handoff is not enabled by the daily CLI or accepted for release.
+
+A preserved synthetic fixture can be recovered only with explicit session scope and an independently known baseline tab count:
+
+```powershell
+node src/recover-daily-fixture.mjs --scope-confirmed --session <exact-session-id> --expected-visible-tabs <baseline-count>
+```
+
+Recovery proves the exact paired browser, relay, native task tab and loopback origin, physical one-tab group and existing tab preservation. It closes only that synthetic tab and never replays an uncertain action. A mismatched scope or uncertain close preserves state.
+
+Daily public reads and the scoped pause-only QA work. Ordinary Chrome click and wheel acceptance is still blocked: the same store extension and pinned runtime pass both in disposable Chromium but the daily profile does not. Do not use the synthetic CLI for real websites, promote the daily route or retire Playwright. Human takeover, visual cursor quality, shared legacy atomic exclusion and long general tasks remain unaccepted.
