@@ -87,3 +87,8 @@ for(const scenario of ["invalid-config","invalid-executable"]){
   }finally{fs.rmSync(root,{recursive:true});}
  });
 }
+
+test("an injected synchronous transport failure does not prove no child exists",async()=>{
+ const error=Object.assign(Error("synthetic injected startup error"),{code:"UNKNOWN",syscall:"spawn"});
+ await assert.rejects(connectBrowse(process.execPath,{spawnProcess:()=>{throw error;}}),e=>e.message==="TRANSPORT_LOST"&&e.startupClosed===false);
+});

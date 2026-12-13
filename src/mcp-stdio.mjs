@@ -8,7 +8,18 @@ const MAX_FRAME=4*1024*1024;
 // A single, bounded local stdio connection. Unknown effects permanently poison this client.
 export async function connectBrowse(executable,{env={},stop=()=>false,requestTimeout=30000,spawnProcess=spawn}={}){
   check(isAbsolute(executable)&&!stop(),"LOCAL_EXECUTABLE_REQUIRED");
-  const child=spawnProcess(executable,["mcp"],{shell:false,windowsHide:true,stdio:["pipe","pipe","pipe"],env});
+  let child;
+  try{
+    child=spawnProcess(executable,["mcp"],{shell:false,windowsHide:true,stdio:["pipe","pipe","pipe"],env});
+  }catch(cause){
+    // Windows may throw UNKNOWN synchronously from native spawn for an
+    // invalid .exe (no child handle or protocol initialization is created).
+    // Only the actual Node spawn API's synchronous OS startup rejection is
+    // proof of no child. Never infer this for an injected transport.
+    const e=Error(cause?.code==="EACCES"?"LOCAL_EXECUTABLE_DENIED":"TRANSPORT_LOST");
+    e.startupClosed=spawnProcess===spawn&&cause?.syscall==="spawn"&&typeof cause.code==="string";
+    throw e;
+  }
   let id=0,ended=false,exitCode=null,fault,closing,parts=[],bytes=0;
   const pending=new Map();
   function fail(reason){
