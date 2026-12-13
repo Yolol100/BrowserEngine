@@ -21,4 +21,14 @@ The existing fixture CLI requires a reviewed binary (exact pinned Windows SHA-25
 node src/fixture.mjs --scope-confirmed --config /absolute/path/to/private-config.json
 ```
 
-The proof of relay tab absence is distinct from independent physical browser cleanup. Until actual isolated and normal-profile acceptance, keep old local code, R9, other repositories and the original main branch untouched. See VALIDATION.md.
+The proof of relay tab absence is distinct from independent physical browser cleanup. The isolated native browser acceptance has passed; normal-profile acceptance has not. Keep old local code, R9, other repositories and the original main branch untouched until the latter. See VALIDATION.md.
+
+### Reproduce isolated native browser QA
+
+After acquiring and verifying the pinned artifacts into `.runtime/verified-windows/windows-x64/browse.exe` and `.runtime/extension/`, an operator may explicitly run the standalone harness with an already installed Playwright-core path (only a test witness, not a browser motor):
+
+```powershell
+node test/native-browser-qa.mjs --scope-confirmed <absolute-existing-playwright-core-path>
+```
+
+This creates and cleans a fresh disposable Chromium profile and dedicated local relay. It refuses occupied Browse ports and does not use the daily browser. It is not invoked by `npm test`.
