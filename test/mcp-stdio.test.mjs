@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn,spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { connectBrowse } from "../src/mcp-stdio.mjs";
 
 const mock=String.raw`const readline=require("node:readline");
@@ -56,3 +58,32 @@ test("missing executable settles startup without browser task dispatch",async()=
  try{await assert.rejects(connectBrowse(path.join(root,"absent-browse"),{env:{},requestTimeout:1000}),e=>e.message==="TRANSPORT_LOST"&&e.startupClosed===true);}
  finally{fs.rmdirSync(root);}
 });
+
+for(const scenario of ["invalid-config","invalid-executable"]){
+ test("fixture CLI releases only known pre-dispatch failure: "+scenario,()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"wa-cli-preflight-"));
+  const home=path.join(root,"home"),exe=path.join(root,process.platform==="win32"?"browse.exe":"browse"),cfg=path.join(root,"config.json");
+  fs.mkdirSync(home,{mode:0o700});
+  try{
+   const dummy=Buffer.from("Synthetic test data, deliberately not an executable.\n");
+   fs.writeFileSync(exe,dummy,{flag:"wx",mode:0o600});
+   const config={browseExecutable:exe,sha256:createHash("sha256").update(dummy).digest("hex"),browserId:"qa-browser",buildId:"reviewed-build"};
+   if(scenario==="invalid-config")delete config.buildId;
+   fs.writeFileSync(cfg,JSON.stringify(config),{flag:"wx",mode:0o600});
+   const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>["PATH","SYSTEMROOT","WINDIR","COMSPEC","PATHEXT","TEMP","TMP","TMPDIR"].includes(k.toUpperCase()))),HOME:home,USERPROFILE:home};
+   const run=spawnSync(process.execPath,[fileURLToPath(new URL("../src/fixture.mjs",import.meta.url)),"--scope-confirmed","--config",cfg],{env,encoding:"utf8",timeout:15000});
+   assert.equal(run.status,2);
+   const result=JSON.parse(run.stdout.trim());
+   assert.equal(result.status,"BLOCKED");
+   assert.equal(fs.existsSync(path.join(home,".webactueel-browserengine","pending.json")),false);
+   if(scenario==="invalid-config")assert.equal(result.reason,"INVALID_LOCAL_CONFIG");
+   else{
+    assert.ok(["LOCAL_EXECUTABLE_DENIED","TRANSPORT_LOST"].includes(result.reason));
+    assert.equal(result.dispatched,false);
+    assert.equal(result.pendingCleared,true);
+    assert.equal(result.transportClosed,true);
+    assert.equal(result.fixtureServerClosed,true);
+   }
+  }finally{fs.rmSync(root,{recursive:true});}
+ });
+}
