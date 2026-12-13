@@ -9,25 +9,38 @@ const lease=new TaskLease();
 const check=(ok,code)=>{if(!ok)throw Error(code);};
 const one=(xs,code)=>{check(Array.isArray(xs)&&xs.length===1,code);return xs[0];};
 export const newSessionId=()=>"wa-"+randomBytes(12).toString("hex");
-export function taskSpec({url,title,browserId,sessionId,buildId,relayPort,relayInstance,relayPid}){
- const u=new URL(url);
- check(u.protocol==="http:"&&u.hostname==="127.0.0.1"&&u.port&&!u.username&&!u.password&&!u.search&&!u.hash,"FIXTURE_ONLY");
- check(/^wa-[a-f0-9]{24}$/.test(sessionId)&&u.pathname==="/qa/"+sessionId&&title==="WA Browse QA "+sessionId,"FIXTURE_IDENTITY");
+export function parsePublicTask(task){
+ check(task&&Object.getPrototypeOf(task)===Object.prototype&&Object.keys(task).sort().join(",")==="marker,mode,title,url","INVALID_PUBLIC_TASK");
+ check(task.mode==="public-read"&&typeof task.url==="string"&&task.url.length<=2048&&typeof task.title==="string"&&task.title.trim().length>0&&task.title.length<=300&&typeof task.marker==="string"&&task.marker.trim().length>0&&task.marker.length<=300,"INVALID_PUBLIC_TASK");
+ let u;try{u=new URL(task.url);}catch{throw Error("PUBLIC_HTTPS_REQUIRED");}
+ check(u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(u.hostname)&&!/\.(?:local|localhost|internal|lan|home|test|invalid|example|onion|arpa)$/.test(u.hostname),"PUBLIC_HTTPS_REQUIRED");
+ return Object.freeze({mode:"public-read",url:u.href,title:task.title,marker:task.marker});
+}
+export function taskSpec({url,title,browserId,sessionId,buildId,relayPort,relayInstance,relayPid,request}){
+ const publicTask=request===undefined?null:parsePublicTask(request);
+ const u=new URL(publicTask?publicTask.url:url);
+ check(/^wa-[a-f0-9]{24}$/.test(sessionId),"FIXTURE_IDENTITY");
+ if(!publicTask){
+  check(u.protocol==="http:"&&u.hostname==="127.0.0.1"&&u.port&&!u.username&&!u.password&&!u.search&&!u.hash,"FIXTURE_ONLY");
+  check(u.pathname==="/qa/"+sessionId&&title==="WA Browse QA "+sessionId,"FIXTURE_IDENTITY");
+ }
  check(typeof browserId==="string"&&/^[A-Za-z0-9._-]{1,128}$/.test(browserId),"BROWSER_ID_REQUIRED");
  check(buildId===BROWSE_PIN.buildId,"REVIEWED_BUILD_REQUIRED");
  check(Number.isInteger(relayPort)&&relayPort>=1024&&relayPort<=65535&&String(relayPort)!==u.port&&typeof relayInstance==="string"&&relayInstance.length>0&&Number.isSafeInteger(relayPid)&&relayPid>0,"RELAY_IDENTITY_REQUIRED");
- return Object.freeze({url:u.href,origin:u.origin,title,browserId,sessionId,group:"WA QA "+sessionId,buildId,relayPort,relayInstance,relayPid});
+ return Object.freeze({url:u.href,origin:u.origin,title:publicTask?publicTask.title:title,browserId,sessionId,group:"WA QA "+sessionId,buildId,relayPort,relayInstance,relayPid,publicTask});
 }
 const proofExpression='({url:location.href,title:document.title,doc:performance.timeOrigin,marker:document.querySelector("#wa-marker")?.textContent,moves:Number(document.body.dataset.moves||0),clicks:Number(document.body.dataset.clicks||0),wheels:Number(document.body.dataset.wheels||0),input:document.querySelector("#field")?.value,result:document.querySelector("#result")?.textContent,scroll:document.scrollingElement?.scrollTop})';
+const publicProofExpression='({url:location.href,title:document.title,doc:performance.timeOrigin})';
 function proof(p,s,doc){
+ if(s.publicTask){check(p&&p.url===s.url&&p.title===s.title&&Number.isFinite(p.doc)&&(doc===undefined||p.doc===doc),"DOCUMENT_CHANGED");return p;}
  check(p&&p.url===s.url&&p.title===s.title&&p.marker===s.sessionId&&Number.isFinite(p.doc)&&(doc===undefined||p.doc===doc),"DOCUMENT_CHANGED");
  check([p.moves,p.clicks,p.wheels].every(n=>Number.isSafeInteger(n)&&n>=0)&&Number.isFinite(p.scroll),"WITNESS_MISSING");return p;
 }
-export async function runFixture({call,spec,stop=()=>false,record=()=>{}}){
+export async function runTask({call,spec,stop=()=>false,record=()=>{}}){
  const s=taskSpec(spec);
  return lease.run(s.browserId,async assertLease=>{
-  let dispatched=false,phase="preflight",tab,target,doc,last;
-  const receipt={sessionId:s.sessionId,status:"BLOCKED",checks:[],cleanup:"NOT_RUN"};
+  let dispatched=false,phase="preflight",tab,target,doc,last,content;
+  const receipt={sessionId:s.sessionId,status:"BLOCKED",checks:[],cleanup:"NOT_RUN",...(s.publicTask?{mode:"public-read"}:{})};
   const guard=()=>{assertLease();check(!stop(),"STOP_ACTIVE");};
   const invoke=async(name,args={})=>{guard();const v=await call(name,args);guard();check(v&&typeof v==="object","MALFORMED_RESPONSE");return v;};
   const save=()=>record({...receipt,phase,dispatched,...(tab===undefined?{}:{tab})});
@@ -42,7 +55,7 @@ export async function runFixture({call,spec,stop=()=>false,record=()=>{}}){
   }
   function assertTab(t,full=false,creating=false){
    check(t&&t.tab===tab&&t.id===s.sessionId&&t.group===s.group&&t.browser===s.browserId&&t.lent===false&&!t.handoff&&!t.crashed&&!t.opener&&(creating?(t.url===s.url||t.url==="about:blank"):(!t.busy&&t.url===s.url&&t.title===s.title)),"OWNED_TAB_CHANGED");
-   if(full)check(Array.isArray(t.allowedOrigins)&&t.allowedOrigins.length===1&&t.allowedOrigins[0]===s.origin&&!t.readOnly&&!t.keepVisible&&t.keepOpen===true,"TAB_SCOPE_CHANGED");
+   if(full)check(Array.isArray(t.allowedOrigins)&&t.allowedOrigins.length===1&&t.allowedOrigins[0]===s.origin&&Boolean(t.readOnly)===Boolean(s.publicTask)&&!t.keepVisible&&t.keepOpen===true,"TAB_SCOPE_CHANGED");
    else{
     check(t.owner==="relay"&&typeof t.targetId==="string"&&t.targetId.length>0,"TAB_OWNERSHIP_NOT_PROVEN");
     if(target===undefined)target=t.targetId;else check(t.targetId===target,"TARGET_REPLACED");
@@ -53,28 +66,33 @@ export async function runFixture({call,spec,stop=()=>false,record=()=>{}}){
    assertTab(one(l.tabs,"EXACT_ONE_OWNED_GROUP_TAB"),true);
    assertTab(one(await status(),"EXACT_ONE_QA_TAB_REQUIRED"));
   }
-  async function readProof(){const r=await invoke("eval",{tab,expression:proofExpression,timeout:5000});return proof(r.value,s,doc);}
+  async function readProof(){const r=await invoke("eval",{tab,expression:s.publicTask?publicProofExpression:proofExpression,timeout:5000});return proof(r.value,s,doc);}
   async function step(action,fn,verify=()=>{}){phase=action;save();await own();const before=await readProof();const r=await fn(before);await own();const after=await readProof();verify({r,before,after});receipt.checks.push(action);save();}
   try{
    check((await status()).length===0,"EXISTING_QA_TABS");
    phase="new";dispatched=true;save();
-   const t=await invoke("tabs",{action:"new",id:s.sessionId,group:s.group,url:s.url,browser:s.browserId,allowedOrigins:[s.origin],keepOpen:true,keepVisible:false});
+   const t=await invoke("tabs",{action:"new",id:s.sessionId,group:s.group,url:s.url,browser:s.browserId,allowedOrigins:[s.origin],keepOpen:true,keepVisible:false,...(s.publicTask?{readOnly:true}:{})});
    check(t.existed!==true&&Number.isSafeInteger(t.tab)&&t.tab>0,"NEW_TAB_UNVERIFIED");tab=t.tab;assertTab(t,true,true);await own();last=await readProof();doc=last.doc;receipt.checks.push("navigate");save();
-   await step("snapshot",async()=>{const r=await invoke("snapshot",{tab,frames:false});check(typeof r.text==="string"&&r.text.includes(s.title),"SNAPSHOT_UNVERIFIED");return r;});
+   await step("snapshot",async()=>{const r=await invoke("snapshot",{tab,frames:false,...(s.publicTask?{maxItems:80}:{})});check(typeof r.text==="string"&&r.text.includes(s.publicTask?s.publicTask.marker:s.title),"SNAPSHOT_UNVERIFIED");if(s.publicTask)content=r.text.slice(0,12000);return r;});
+   if(!s.publicTask){
    await step("move",async()=>invoke("hover",{tab,selector:"#go",timeout:5000}),({before,after})=>{check(after.moves>before.moves,"MOVE_NOT_VERIFIED");});
    await step("type",async()=>invoke("fill",{tab,selector:"#field",value:FIXTURE_TEXT,timeout:5000}),({after})=>{check(after.input===FIXTURE_TEXT,"TYPE_NOT_VERIFIED");});
    await step("click",async()=>invoke("click",{tab,selector:"#go",timeout:5000}),({before,after})=>{check(after.clicks===before.clicks+1&&after.result===FIXTURE_TEXT,"CLICK_NOT_VERIFIED");});
    await step("scroll",async()=>invoke("scroll",{tab,deltaY:400,timeout:5000}),({before,after})=>{check(after.scroll>before.scroll,"SCROLL_NOT_VERIFIED");receipt.wheelWitness=after.wheels>before.wheels;});
+   }
    phase="close";save();await own();await readProof();guard();
    const closed=await invoke("tabs",{action:"close",tab});
    check(Array.isArray(closed.closed)&&closed.closed.length===1&&closed.closed[0]===tab&&!(closed.failed?.length)&&!(closed.released?.length),"CLOSE_UNCERTAIN");
    check((await status()).length===0,"TAB_STILL_REPORTED");
    const remaining=await invoke("tabs",{action:"list",group:s.group});check(Array.isArray(remaining.tabs)&&remaining.tabs.length===0,"GROUP_STILL_REPORTED");
-   receipt.cleanup="RELAY_TAB_ABSENT";receipt.status="PASS_RELAY_FIXTURE";phase="complete";save();
+   receipt.cleanup="RELAY_TAB_ABSENT";receipt.status=s.publicTask?"PASS_PUBLIC_READ":"PASS_RELAY_FIXTURE";phase="complete";save();
   }catch(e){
    receipt.status=dispatched?"PRESERVED_NO_REPLAY":"BLOCKED";receipt.phase=phase;
    const message=String(e?.message||"ERROR");receipt.reason=/^[A-Z0-9_:-]{1,100}$/.test(message)?message:"UNEXPECTED_FAILURE";try{save();}catch{}
   }
-  return {...receipt,dispatched};
+  return {...receipt,dispatched,...(receipt.status==="PASS_PUBLIC_READ"?{content}:{})};
  });
 }
+
+// Existing synthetic QA uses the same tab lifecycle, not a second browser controller.
+export const runFixture=runTask;

@@ -1,4 +1,4 @@
-# BrowserEngine 0.3.0 — native Browse candidate
+# BrowserEngine 0.3.1 — native Browse candidate
 
 One engine: the pinned upstream native Rust Browse build. The upstream source submodule is unchanged. Its earlier TypeScript implementation is upstream reference code, not a second installed motor. Our former TypeScript controller is archived at archive/typescript-adapter-0.2.2-20261214.
 
@@ -15,7 +15,7 @@ The upstream CI build for the exact source pin is [Release run 379](https://gith
 
 ## Dedicated QA only
 
-The existing fixture CLI requires a reviewed binary (exact pinned Windows SHA-256), dedicated local Browse home (named qa-state-*), pinned port, matching build ID and an explicitly paired dedicated QA browser. Local JSON config fields: browseExecutable, browserId, buildId, relayPort, runtimeHome, sha256. The relay must already be running in that dedicated home; automatic startup is disabled. Before MCP startup, the local version response must match the private Browse relay.json port, PID and instance ID in that exact home. A filename or matching version label is not enough. No real website, credentials, general scripts or arbitrary tab access.
+The existing fixture CLI requires a reviewed binary (exact pinned Windows SHA-256), dedicated local Browse home (named qa-state-*), pinned port, matching build ID and an explicitly paired dedicated QA browser. Local JSON config fields: browseExecutable, browserId, buildId, relayPort, runtimeHome, sha256. The relay must already be running in that dedicated home; automatic startup is disabled. Before MCP startup, the local version response must match the private Browse relay.json port, PID and instance ID in that exact home. A filename or matching version label is not enough. Default execution is the synthetic fixture. The optional public-read task below reads only an explicitly approved public HTTPS page in a dedicated QA profile; no credentials, arbitrary scripts, input actions on public sites, or existing personal tabs.
 
 ```
 node src/fixture.mjs --scope-confirmed --config /absolute/path/to/private-config.json
@@ -34,3 +34,7 @@ node test/native-browser-qa.mjs --scope-confirmed <absolute-existing-playwright-
 This creates and cleans a fresh disposable Chromium profile and dedicated local relay. It refuses occupied Browse ports and does not use the daily browser. It is not invoked by `npm test`.
 
 The harness now runs the actual published fixture CLI in a private temporary home instead of invoking the controller directly. It verifies STOP refusal, preservation of an existing synthetic pending task, successful entry-point execution, observed task lock and release, independent browser tab/group cleanup, and the preservation of an untouched synthetic tab. The shared STOP still applies.
+
+### Declarative public-read tasks (dedicated profile only)
+
+A ChatGPT task can use the same CLI and native tab lifecycle by passing `--task <absolute-json-path>` after the config argument. The task JSON has exactly `mode: "public-read"`, `url`, `title`, and `marker` (expected literal text in the snapshot). It opens a new readOnly tab, proves document identity, reads a bounded snapshot, closes exactly that tab and releases the task lock. No raw JavaScript from the task is accepted. HTTPS navigation and an exact origin are required; the hostname syntax check and upstream top-level origin restriction are not a network sandbox or proof of DNS safety. Use only operator-approved public pages in a dedicated uncredentialed QA browser. No private or signed-in site access, general interactive tasks, automatic pairing, or daily Chrome release is provided by this mode.
