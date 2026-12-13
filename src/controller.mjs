@@ -82,6 +82,7 @@ export async function runTask({call,spec,stop=()=>false,record=()=>{}}){
      for(let i=0;i<20;i++){
       const r=await invoke("eval",{tab,expression:publicTextExpression,timeout:5000});
       const v=proof(r.value,s,doc);
+      receipt.readDiagnostic={ready:typeof v.ready==="string"?v.ready.slice(0,24):null,textLength:typeof v.text==="string"?v.text.length:null,markerFound:typeof v.text==="string"&&v.text.includes(s.publicTask.marker)};
       check(typeof v.text==="string"&&v.text.length<=12000&&["loading","interactive","complete"].includes(v.ready),"PUBLIC_TEXT_UNVERIFIED");
       if(v.ready!=="loading"&&v.text.includes(s.publicTask.marker)){content=v.text;return r;}
       if(v.ready==="complete")break;
