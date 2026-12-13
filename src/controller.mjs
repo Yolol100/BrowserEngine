@@ -41,8 +41,8 @@ function proof(p,s,doc){
  check(p&&p.url===s.url&&p.title===s.title&&p.marker===s.sessionId&&Number.isFinite(p.doc)&&(doc===undefined||p.doc===doc),"DOCUMENT_CHANGED");
  check([p.moves,p.clicks,p.wheels].every(n=>Number.isSafeInteger(n)&&n>=0)&&Number.isFinite(p.scroll),"WITNESS_MISSING");return p;
 }
-export async function runTask({call,spec,stop=()=>false,record=()=>{},pauseGate,preview}){
- const s=taskSpec(spec);check(preview===undefined||!s.publicTask&&s.fixtureKeepVisible&&typeof preview==="function","FIXTURE_PREVIEW_SCOPE_REQUIRED");
+export async function runTask({call,spec,stop=()=>false,record=()=>{},pauseGate,preview,livePreview}){
+ const s=taskSpec(spec);check([preview,livePreview].every(f=>f===undefined||!s.publicTask&&s.fixtureKeepVisible&&typeof f==="function")&&!(preview&&livePreview),"FIXTURE_PREVIEW_SCOPE_REQUIRED");
  return lease.run(s.browserId,async assertLease=>{
   let dispatched=false,phase="preflight",tab,target,doc,last,content;
   const receipt={sessionId:s.sessionId,status:"BLOCKED",checks:[],cleanup:"NOT_RUN",...(s.publicTask?{mode:"public-read"}:{})};
@@ -72,17 +72,47 @@ export async function runTask({call,spec,stop=()=>false,record=()=>{},pauseGate,
    assertTab(one(await status(),"EXACT_ONE_QA_TAB_REQUIRED"));
   }
   async function readProof(){const r=await invoke("eval",{tab,expression:s.publicTask?publicProofExpression:proofExpression,timeout:5000});return proof(r.value,s,doc);}
-  async function settleScroll(){
+  async function settleScroll(count=true){
    let prev=await readProof(),stable=0;const initial=prev,deadline=Date.now()+5000;
    while(Date.now()<deadline){
     await new Promise(resolve=>setTimeout(resolve,300));await own();const now=await readProof();
     check(["clicks","input","result"].every(k=>now[k]===initial[k]),"UNEXPECTED_INPUT_DURING_SCROLL_SETTLE");
     stable=["scroll","moves","wheels"].every(k=>now[k]===prev[k])?stable+1:0;
-    prev=now;if(stable>=3){receipt.scrollSettled=(receipt.scrollSettled??0)+1;return;}
+    prev=now;if(stable>=3){if(count)receipt.scrollSettled=(receipt.scrollSettled??0)+1;else receipt.inputSettled=(receipt.inputSettled??0)+1;return;}
    }
    throw Error("SCROLL_DID_NOT_SETTLE");
   }
-  async function step(action,fn,verify=()=>{}){phase=action;save();await own();const before=await readProof();let r,after;try{r=await fn(before);await own();after=await readProof();verify({r,before,after});if(action==="move"&&preview){const shot=await invoke("screenshot",{tab,format:"png",scale:"css"});await own();const p=await readProof();receipt.previewDiagnostic={before:{x:after.pointerX,y:after.pointerY,width:after.width,height:after.height,clientWidth:after.clientWidth,clientHeight:after.clientHeight,dpr:after.dpr},after:{x:p.pointerX,y:p.pointerY,width:p.width,height:p.height,clientWidth:p.clientWidth,clientHeight:p.clientHeight,dpr:p.dpr},image:{width:shot.width,height:shot.height}};assertPresenceGeometry(after,p,shot);receipt.presencePreview=await preview({png:shot.png,width:shot.width,height:shot.height,x:p.pointerX,y:p.pointerY,status:"RUN"});}}catch(e){if(!s.publicTask&&["click","scroll"].includes(action)){const pack=p=>p?Object.fromEntries(["visible","focused","width","height","buttonHit","moves","downs","ups","rawClicks","clicks","wheels","scroll"].filter(k=>typeof p[k]==="boolean"||Number.isFinite(p[k])).map(k=>[k,p[k]])):null;receipt.inputDiagnostic={action,before:pack(before),after:pack(after)}}throw e;}receipt.checks.push(action);save();}
+  async function captureFrame(before,status,sink){
+   const unchanged=p=>{const changed=["clicks","input","result","wheels"].filter(k=>p[k]!==before[k]);if(changed.length)receipt.previewDiagnostic={changed};check(!changed.length,"PREVIEW_INPUT_CHANGED");};
+   let sample=before;
+   for(let i=0;i<5;i++){
+    await own();const shot=await invoke("screenshot",{tab,format:"png",scale:"css"});await own();const p=await readProof();
+    unchanged(p);
+    try{
+     assertPresenceGeometry(sample,p,shot);
+     // A native fill can scroll its field into view after returning. Only
+     // read/capture again, never send another input. Require the image's
+     // geometry and scroll position to match one stable document sample.
+     check(sample.scroll===p.scroll,"PREVIEW_DOCUMENT_CHANGED");
+    }catch(e){
+     if(e.message!=="PREVIEW_DOCUMENT_CHANGED"||i===4)throw e;
+     receipt.previewReadRetries=(receipt.previewReadRetries??0)+1;
+     await new Promise(resolve=>setTimeout(resolve,200));await own();sample=await readProof();unchanged(sample);continue;
+    }
+    return sink({png:shot.png,width:shot.width,height:shot.height,x:p.pointerX,y:p.pointerY,status});
+   }
+   throw Error("PREVIEW_DOCUMENT_CHANGED");
+  }
+  async function step(action,fn,verify=()=>{}){
+   phase=action;save();await own();const before=await readProof();let r,after;
+   try{r=await fn(before);await own();after=await readProof();verify({r,before,after});}
+   catch(e){if(!s.publicTask&&["click","scroll"].includes(action)){const pack=p=>p?Object.fromEntries(["visible","focused","width","height","buttonHit","moves","downs","ups","rawClicks","clicks","wheels","scroll"].filter(k=>typeof p[k]==="boolean"||Number.isFinite(p[k])).map(k=>[k,p[k]])):null;receipt.inputDiagnostic={action,before:pack(before),after:pack(after)}}throw e;}
+   // Commit the independently verified action BEFORE a read-only visual effect.
+   // A failed capture must never become an invitation to repeat the input.
+   receipt.checks.push(action);save();
+   if(action==="move"&&preview){phase="preview";save();receipt.presencePreview=await captureFrame(after,"RUN",preview);save();}
+   if(livePreview&&["move","type","click"].includes(action)){if(action==="type"){phase="live_settle";save();await settleScroll(false);after=await readProof();}phase="live_preview";save();receipt.livePresence=await captureFrame(after,"RUN",livePreview);save();}
+  }
   try{
    check((await status()).length===0,"EXISTING_QA_TABS");
    phase="new";dispatched=true;save();
@@ -111,8 +141,8 @@ export async function runTask({call,spec,stop=()=>false,record=()=>{},pauseGate,
     case "move":await step("move",async()=>invoke("hover",{tab,selector:"#go",timeout:5000}),({before,after})=>{check(after.moves>before.moves,"MOVE_NOT_VERIFIED");});break;
     case "type":await step("type",async()=>invoke("fill",{tab,selector:"#field",value:action.value,timeout:5000}),({after})=>{check(after.input===action.value,"TYPE_NOT_VERIFIED");});break;
     case "click":await step("click",async()=>invoke("click",{tab,selector:"#go",timeout:5000}),({before,after})=>{check(after.clicks===before.clicks+1&&after.result===before.input,"CLICK_NOT_VERIFIED");});break;
-    case "scroll":await step("scroll",async()=>invoke("scroll",{tab,deltaY:action.deltaY,timeout:5000}),({before,after})=>{check(after.scroll>before.scroll&&after.wheels>before.wheels,"SCROLL_NOT_VERIFIED");receipt.wheelWitness=true;});if(s.fixtureKeepVisible){phase="scroll_settle";save();await settleScroll();save();}break;
-    case "pause":await step("pause",async()=>{check(typeof pauseGate==="function","PAUSE_GATE_REQUIRED");const p=await pauseGate(action.timeoutMs);check(p?.resumed===true,"RESUME_NOT_CONFIRMED");return p;},({before,after})=>{const changed=["moves","clicks","wheels","input","result","scroll"].filter(k=>before[k]!==after[k]);if(changed.length)receipt.pauseDiagnostic={changed};check(!changed.length,"PAUSED_DOCUMENT_CHANGED");receipt.pauseCount=(receipt.pauseCount??0)+1;});break;
+    case "scroll":await step("scroll",async()=>invoke("scroll",{tab,deltaY:action.deltaY,timeout:5000}),({before,after})=>{check(after.scroll>before.scroll&&after.wheels>before.wheels,"SCROLL_NOT_VERIFIED");receipt.wheelWitness=true;});if(s.fixtureKeepVisible){phase="scroll_settle";save();await settleScroll();if(livePreview)receipt.livePresence=await captureFrame(await readProof(),"RUN",livePreview);save();}break;
+    case "pause":await step("pause",async()=>{check(typeof pauseGate==="function","PAUSE_GATE_REQUIRED");if(livePreview)receipt.livePresence=await captureFrame(await readProof(),"PAUSED",livePreview);const p=await pauseGate(action.timeoutMs);check(p?.resumed===true,"RESUME_NOT_CONFIRMED");return p;},({before,after})=>{const changed=["moves","clicks","wheels","input","result","scroll"].filter(k=>before[k]!==after[k]);if(changed.length)receipt.pauseDiagnostic={changed};check(!changed.length,"PAUSED_DOCUMENT_CHANGED");receipt.pauseCount=(receipt.pauseCount??0)+1;});if(livePreview){receipt.livePresence=await captureFrame(await readProof(),"RUN",livePreview);save();}break;
     case "handoff":await step("handoff",async()=>{const r=await invoke("handoff",{tab,message:"Synthetic Webactueel QA: review this test tab, then click Continue.",timeoutSeconds:action.timeoutSeconds});check(r.outcome==="continued"&&r.tab===tab,"HUMAN_CONTINUE_REQUIRED");return r;},()=>{receipt.handoffCount=(receipt.handoffCount??0)+1;});break;
     default:throw Error("UNKNOWN_ACTION");
     }

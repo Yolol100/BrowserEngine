@@ -106,3 +106,22 @@ The new candidate entry defaults to Browse for the existing public-read schema; 
 Native handoff is enabled only for an explicitly scoped synthetic plan. A real user must complete the official handoff UI; a timeout preserves the exact task without replay. The task preview uses native viewport screenshot bytes and a trusted pointer-event witness from only its own synthetic document. A separate renderer provides a black pointer, blue glow and status bar, and an independent disposable rendering witness checks exact geometry (including scrollbar-excluded client viewport). This is a verified preview frame, not continuous live cursor or a modified Chrome extension; neither screenshot nor private configuration is stored in Git. Playwright is used only as the independent rendering test witness, not as this task motor.
 
 Daily interactive synthetic input, the repeated scoped plan and timeout recovery are accepted. Genuine user continuation, live-view integration, migration of the actual old router to the shared gate, and general interactive external-site acceptance remain required for unrestricted release. Main and the existing daily router are unchanged.
+
+
+## Public interaction, live presence and staged legacy migration
+
+The following are development-only acceptance entrypoints using the existing pinned Browse engine and disposable Chromium QA profile:
+
+```powershell
+node test/native-browser-qa.mjs --scope-confirmed <absolute-playwright-core-path> --public-navigation-qa
+node test/native-browser-qa.mjs --scope-confirmed <absolute-playwright-core-path> --live-presence-qa
+node test/staged-legacy-gate-qa.mjs --scope-confirmed
+```
+
+The public navigation QA is limited to two exact anonymous IANA documentation URLs. It requires a disposable network guard, one plain same-origin anchor with the exact expected name and URL, native click and destination/document readback, native scroll and exact tab cleanup. It is not a general external-site action mode and is not added to the ordinary daily public-read CLI.
+
+The live fixture QA uses a transient authenticated-by-random-path loopback SSE viewer with native viewport PNGs, verified trusted pointer coordinates, black cursor/blue glow and RUN/PAUSED state. No stored images, external port or viewer input control. Frames are emitted at verified action boundaries, not a 24/60-fps continuous stream. Use `--fixture-live-task` only for explicit synthetic QA; daily live acceptance is not complete. A successful browser action is recorded before its visual preview; capture retries are read-only and bounded. Native automatic field scrolling is settled before capture. Genuine user confirmation remains separate from synthetic pause signals. The preview is not integrated into the ChatGPT live card.
+
+The staged `src/legacy-router-shared.ps1` preserves the original R9 flags and receipt contract while acquiring the same durable cross-route lock. It has been run only in actual plan-only mode, including a blocked collision. Unknown dispatched outcomes retain the lease. It is not installed on the active route. Migration requires an approved local session, exact pinned original backup, tested execution and rollback; do not substitute a direct local executor for absent NovaCloud authority. The original launcher remains byte-for-byte unchanged.
+
+Completed synthetic recovery accepts an explicit `--completed` argument only for a matching completed record, absent relay tabs and group, dead original process, and an independently checked current inventory. It closes no tab and does not retroactively claim a failed original baseline witness succeeded. Unknown ordinary tabs must remain untouched.

@@ -16,7 +16,12 @@ test("wrong or multi-tab group, extra tab or changed selection refuse",()=>{
  assert.equal(taskGroupWitness(base,win(["one","two"],[group],"two"),id).background,false);
 });
 test("cleanup preserves exact original tab identity, selected tab and groups",()=>{
- assert.deepEqual(cleanupWitness(base,base),{existingTabsPreserved:true,groupRemoved:true,baselineTabs:2,finalTabs:2});
+ assert.deepEqual(cleanupWitness(base,base),{originalTabIdsRetained:true,existingTabsPreserved:true,groupRemoved:true,baselineTabs:2,finalTabs:2});
  assert.equal(cleanupWitness(base,win(["one","replacement"])).existingTabsPreserved,false);
  assert.equal(cleanupWitness(base,win(["one","two"],[group])).groupRemoved,false);
+});
+
+test("extra tab is distinguished from an original missing tab without granting acceptance",()=>{
+ const r=cleanupWitness(base,win(["one","two","extra"]));assert.equal(r.originalTabIdsRetained,true);assert.equal(r.existingTabsPreserved,false);
+ assert.equal(cleanupWitness(base,win(["one","replacement"])).originalTabIdsRetained,false);
 });

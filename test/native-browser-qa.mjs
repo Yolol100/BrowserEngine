@@ -7,16 +7,19 @@ import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
 import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
-import {BROWSE_PIN,BROWSE_VERSION,newSessionId,parsePublicTask} from "../src/controller.mjs";
+import {BROWSE_PIN,BROWSE_VERSION,newSessionId,parsePublicTask,runTask} from "../src/controller.mjs";
 import {connectBrowse} from "../src/mcp-stdio.mjs";
+import {runPublicNavigationQA,publicNavigationPages} from "../src/public-navigation-qa.mjs";
+import {openFixture} from "../src/fixture-page.mjs";
+import {openLivePresenceWitness} from "./verify-live-presence.mjs";
 // Shared disposable-browser lifecycle: regression QA or one explicit public task.
 // No normal-profile connection, persistent pairing, or background service.
 const args=process.argv.slice(2);
 const taskOnly=args.length===4&&args[2]==="--task";
-const publicExample=args[2]==="--public-read-example";
+const publicExample=args[2]==="--public-read-example";const publicNavigation=args[2]==="--public-navigation-qa";const livePresenceQA=args[2]==="--live-presence-qa";
 let publicTask;
 try{
- if(args[0]!=="--scope-confirmed"||typeof args[1]!=="string"||!path.isAbsolute(args[1])||!(args.length===2||args.length===3&&publicExample||taskOnly))throw Error("EXPLICIT_QA_SCOPE_REQUIRED");
+ if(args[0]!=="--scope-confirmed"||typeof args[1]!=="string"||!path.isAbsolute(args[1])||!(args.length===2||args.length===3&&(publicExample||publicNavigation||livePresenceQA)||taskOnly))throw Error("EXPLICIT_QA_SCOPE_REQUIRED");
  if(taskOnly){
   const f=args[3];
   if(!path.isAbsolute(f))throw Error("INVALID_PUBLIC_TASK_FILE");
@@ -57,7 +60,7 @@ try{
  ({c:relay,exit:relayExit}=launch(["serve"],env));relay.stdout.resume();
  let v;for(let i=0;i<80;i++){try{const r=await fetch("http://127.0.0.1:"+port+"/version",{signal:AbortSignal.timeout(300),redirect:"error"});if(r.ok){v=await r.json();break;}}catch{}await sleep(100);}
  assert.equal(v?.version,BROWSE_VERSION);assert.equal(v.buildId,BROWSE_PIN.buildId);assert.equal(v.pid,relay.pid);
- client=await connectBrowse(exe,{env,stop,requestTimeout:20000});
+ client=await connectBrowse(exe,{env,stop,requestTimeout:20000,allowFixturePreview:livePresenceQA});
  const before=await client.call("status");assert.equal(before.connected,false);assert.equal(before.tabs.length,0);
  phase="disposable_browser";
  const req=createRequire(import.meta.url),pw=req(process.argv[3]);
@@ -109,7 +112,7 @@ try{
   assert(out.length<100000&&err.length<100000,"UNEXPECTED_CLI_OUTPUT");
   const result=JSON.parse(out.trim());cli=null;return {code,result};
  }
- if(!taskOnly){
+ if(!taskOnly&&!publicNavigation&&!livePresenceQA){
  // These two refusal probes use synthetic private state only.
  fs.writeFileSync(privateStop,"QA stop",{flag:"wx",mode:0o600});
  const stopped=await runCli();assert.equal(stopped.code,2);assert.equal(stopped.result.status,"BLOCKED");assert.equal(stopped.result.reason,"STOP_ACTIVE");assert.equal(fs.existsSync(pending),false);
@@ -141,6 +144,48 @@ try{
  assert(!extraTask&&Object.values(receipt.physical).every(Boolean),"PHYSICAL_CLEANUP_FAILED");
  assert.equal((await client.call("status")).tabs.length,0,"RELAY_TAB_REMAINS");
  receipt.status="PASS_NATIVE_CLI_ISOLATED";
+ }
+ if(livePresenceQA){
+  phase="live_presence_fixture";const fixture=await openFixture(id),viewer=await openLivePresenceWitness();
+  let observed=null,background=true,overlap=false,done=false;
+  const watch=(async()=>{while(!done){const x=await inventory();if(x.tasks.length>1)overlap=true;for(const t of x.tasks){if(t.active||x.sentinel?.id!==base.sentinel.id||!x.sentinel.active)background=false;if(t.groupId>=0&&t.taskId===id){if(observed&&observed.id!==t.id)overlap=true;else observed=t}}await sleep(75)}})().catch(()=>{overlap=true});
+  let result,fixtureClosed=false,viewerClosed=false;
+  try{
+   const plan={mode:"fixture-interactive",actions:[{action:"snapshot"},{action:"move"},{action:"type",value:"Live first"},{action:"click"},{action:"scroll",deltaY:200},{action:"pause",timeoutMs:2000},{action:"type",value:"Live second"},{action:"click"}]};
+   result=await runTask({call:client.call,spec:{url:fixture.url,title:fixture.title,sessionId:id,browserId,buildId:BROWSE_PIN.buildId,relayPort:port,relayInstance:v.instanceId,relayPid:v.pid,plan,fixtureKeepVisible:true},stop,pauseGate:async()=>{await sleep(600);return {resumed:true}},livePreview:p=>viewer.publish(p)});
+  }finally{done=true;await watch;viewerClosed=await viewer.close();fixtureClosed=await fixture.close()}
+  const after=await inventory();receipt.livePresence={...result,viewerClosed,fixtureClosed,operator:"synthetic QA",physical:{created:!!observed,closed:!!observed&&after.tasks.length===0,background,sentinelPreserved:after.sentinel?.id===base.sentinel.id&&after.sentinel.active,groupRemoved:!!observed&&!after.groups.includes(observed.groupId)&&after.groups.length===base.groups.length,identityPreserved:!overlap}};
+  assert.equal(result.status,"PASS_RELAY_FIXTURE",result.reason);assert(result.livePresence?.frames>=8&&result.livePresence.paused===1&&result.livePresence.resumed===1&&result.livePresence.changedPixels>=3&&viewerClosed&&fixtureClosed&&Object.values(receipt.livePresence.physical).every(Boolean),"LIVE_FIXTURE_UNVERIFIED");
+  receipt.status="PASS_NATIVE_LIVE_PRESENCE_QA";
+ }
+ if(publicNavigation){
+  phase="exact_public_navigation";
+  // Only anonymous GET/HEAD against the two approved documents and their same-origin assets.
+  // Block all other main-frame documents and network writes. This is a disposable QA profile.
+  let networkReady=true,blockedWrites=0,blockedDocuments=0,requestedDocuments=new Set();
+  await context.route("**/*",async route=>{
+   const req=route.request(),u=new URL(req.url());
+   if(!["http:","https:"].includes(u.protocol)){await route.continue();return}
+   const doc=req.resourceType()==="document";
+   if(!["GET","HEAD"].includes(req.method())){blockedWrites++;await route.abort();return}
+   if(u.origin!=="https://www.iana.org"||doc&&!publicNavigationPages.includes(u.href)){if(doc)blockedDocuments++;await route.abort();return}
+   if(doc)requestedDocuments.add(u.href);
+   await route.continue();
+  });
+  let observed=null,foreground=false,changed=false,monitorDone=false;
+  const monitor=async()=>{while(!monitorDone){
+   const x=await worker.evaluate(urls=>chrome.tabs.query({}).then(async tabs=>{const groups=await chrome.tabGroups.query({});return {tasks:tabs.filter(t=>urls.includes(t.url)).map(t=>({id:t.id,active:t.active,groupId:t.groupId,owned:groups.some(g=>g.id===t.groupId&&g.title?.startsWith("WA QA wa-"))})),sentinel:tabs.find(t=>t.title==="WA untouched QA sentinel")?.active===true,groups:groups.map(g=>g.id)}}),publicNavigationPages);
+   if(x.tasks.length>1)changed=true;
+   for(const t of x.tasks){if(t.active||!x.sentinel)foreground=true;if(t.owned){if(observed&&observed.id!==t.id)changed=true;else observed=t}}
+   await sleep(100);
+  }};
+  const watching=monitor().catch(()=>{changed=true});
+  let result;try{result=await runPublicNavigationQA({call:client.call,browserId,relay:{...v,port},stop,networkGuard:()=>networkReady&&blockedWrites===0&&blockedDocuments===0})}finally{monitorDone=true;await watching}
+  const final=await worker.evaluate(urls=>chrome.tabs.query({}).then(async tabs=>({remaining:tabs.filter(t=>urls.includes(t.url)).length,sentinel:tabs.find(t=>t.title==="WA untouched QA sentinel")?.active===true,groups:(await chrome.tabGroups.query({})).map(g=>g.id)})),publicNavigationPages);
+  receipt.publicNavigation={...result,requestedBothDocuments:publicNavigationPages.every(u=>requestedDocuments.has(u)),blockedWrites,blockedDocuments,physical:{created:!!observed,closed:!!observed&&final.remaining===0,background:!foreground,sentinelPreserved:final.sentinel,groupRemoved:!!observed&&!final.groups.includes(observed.groupId)&&final.groups.length===base.groups.length,identityPreserved:!changed}};
+  networkReady=false;assert.equal(result.status,"PASS_EXACT_PUBLIC_NAVIGATION",result.reason||"PUBLIC_NAVIGATION_QA_FAILED");
+  assert(receipt.publicNavigation.requestedBothDocuments&&blockedWrites===0&&blockedDocuments===0&&Object.values(receipt.publicNavigation.physical).every(Boolean),"PUBLIC_NAVIGATION_PHYSICAL_OR_NETWORK_FAILED");
+  receipt.status="PASS_NATIVE_PUBLIC_NAVIGATION_QA";
  }
  if(publicExample||taskOnly){
   phase="public_read";

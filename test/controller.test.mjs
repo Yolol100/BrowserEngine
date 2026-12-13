@@ -64,3 +64,16 @@ test("native keepVisible is restricted to explicit synthetic fixture scope",asyn
  assert.throws(()=>taskSpec({...spec,fixtureKeepVisible:true,request:{mode:"public-read",url:"https://www.iana.org/help/example-domains",title:"Example Domains",marker:"Example Domains"}}),/PUBLIC_TASK_INTERACTION_REFUSED/);
  assert.throws(()=>taskSpec({...spec,fixtureKeepVisible:"true"}),/PUBLIC_TASK_INTERACTION_REFUSED/);
 });
+test("verified click is recorded before a failed live image and never replayed",async()=>{
+ const b=backend(),plan={mode:"fixture-interactive",actions:[{action:"click"}]};
+ let shots=0;
+ const call=async(name,args)=>{if(name==="screenshot"){shots++;return {png:Buffer.alloc(40),width:1000,height:600}}const r=await b.call(name,args);if(name==="eval")Object.assign(r.value,{pointerX:100,pointerY:100,width:1000,height:600,clientWidth:1000,clientHeight:600,dpr:1});return r};
+ const r=await runFixture({spec:{...spec,plan,fixtureKeepVisible:true},call,livePreview:async()=>{throw Error("PREVIEW_TEST_FAILURE")}});
+ assert.equal(r.status,"PRESERVED_NO_REPLAY");assert.equal(r.phase,"live_preview");assert.deepEqual(r.checks,["navigate","click"]);assert.equal(b.calls.filter(x=>x.name==="click").length,1);assert.equal(shots,1);assert(!b.calls.some(x=>x.name==="tabs"&&x.a.action==="close"));
+});
+test("only read-only capture retries when geometry is temporarily different",async()=>{
+ const b=backend(),plan={mode:"fixture-interactive",actions:[{action:"click"}]};let shots=0;
+ const call=async(name,args)=>{if(name==="screenshot"){shots++;return {png:Buffer.alloc(40),width:shots===1?999:1000,height:600}}const r=await b.call(name,args);if(name==="eval")Object.assign(r.value,{pointerX:100,pointerY:100,width:1000,height:600,clientWidth:1000,clientHeight:600,dpr:1});return r};
+ const r=await runFixture({spec:{...spec,plan,fixtureKeepVisible:true},call,livePreview:async()=>({frames:1})});
+ assert.equal(r.status,"PASS_RELAY_FIXTURE");assert.equal(r.previewReadRetries,1);assert.equal(shots,2);assert.equal(b.calls.filter(x=>x.name==="click").length,1);
+});

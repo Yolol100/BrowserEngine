@@ -25,5 +25,5 @@ export function taskGroupWitness(before,during,id){
  }),visibleAdded:delta,tabCountConsistent:created&&(delta===0||delta===1)};
 }
 export function cleanupWitness(before,after){
- return {existingTabsPreserved:originalTabs(before,after,true)&&before.windows.every(w=>after.windows.some(x=>x.handle===w.handle&&x.groupFingerprint===w.groupFingerprint)),groupRemoved:groupList(after).length===groupList(before).length,baselineTabs:tabCount(before),finalTabs:tabCount(after)};
+ return {originalTabIdsRetained:originalTabs(before,after,false),existingTabsPreserved:originalTabs(before,after,true)&&before.windows.every(w=>after.windows.some(x=>x.handle===w.handle&&x.groupFingerprint===w.groupFingerprint)),groupRemoved:groupList(after).length===groupList(before).length,baselineTabs:tabCount(before),finalTabs:tabCount(after)};
 }
