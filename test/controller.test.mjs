@@ -6,7 +6,7 @@ const id="wa-0123456789abcdef01234567",url="http://127.0.0.1:12345/qa/"+id,title
 const spec={sessionId:id,url,title,browserId:"qa-browser",buildId:BROWSE_PIN.buildId,relayPort:19997,relayInstance:"fixture",relayPid:1234};
 function backend(fault=""){
  let opened=false,closed=false,stopped=false,calls=[],keepVisible=false;
- const p={url,title,doc:123,marker:id,moves:0,clicks:0,wheels:0,input:"",result:"Waiting",scroll:0};
+ const p={url,title,doc:123,marker:id,moves:0,clicks:0,wheels:0,downs:0,ups:0,rawClicks:0,input:"",result:"Waiting",scroll:0};
  const tab={tab:55,id,group:"WA QA "+id,browser:spec.browserId,lent:false,busy:false,url,title,allowedOrigins:[new URL(url).origin],keepOpen:true};
  function info(){return {...tab,keepVisible,...(fault==="lent"?{lent:true}:{}),...(fault==="scope"?{allowedOrigins:["https://example.com"]}:{}),...(fault==="busy"?{busy:true}:{})};}
  const summary=()=>({...info(),owner:"relay",targetId:"t55"});
@@ -23,7 +23,7 @@ function backend(fault=""){
   if(name==="snapshot")return {text:title};
   if(name==="hover"){p.moves++;if(fault==="stop")stopped=true;return {};}
   if(name==="fill"){p.input=fault==="fill"?"":a.value;return {};}
-  if(name==="click"){if(fault==="uncertain")throw Error("RPC_OUTCOME_UNCERTAIN");p.clicks+=fault==="click"?2:1;p.result=p.input;return {};}
+  if(name==="click"){if(fault==="uncertain")throw Error("RPC_OUTCOME_UNCERTAIN");p.clicks+=fault==="click"?2:1;p.downs++;p.ups++;p.rawClicks++;p.result=p.input;return {};}
   if(name==="scroll"){p.scroll=fault==="scroll"?0:p.scroll+a.deltaY;p.wheels++;return {};}
   if(name==="handoff")return {tab:55,outcome:fault==="handoff"?"timeout":"continued"};
   throw Error("UNEXPECTED_TOOL");
@@ -78,17 +78,53 @@ test("only read-only capture retries when geometry is temporarily different",asy
  assert.equal(r.status,"PASS_RELAY_FIXTURE");assert.equal(r.previewReadRetries,1);assert.equal(shots,2);assert.equal(b.calls.filter(x=>x.name==="click").length,1);
 });
 test("late wheel after synthetic fill is re-sampled without repeating input; other changes remain refused",async()=>{
- for(const scenario of ["fill-wheel","fill-click","click-wheel"]){
-  const b=backend(),action=scenario==="click-wheel"?{action:"click"}:{action:"type",value:"safe fixture"},plan={mode:"fixture-interactive",actions:[action]};let shots=0,changed=false;
+ for(const scenario of ["fill-wheel","fill-click","click-wheel","scroll-wheel","scroll-click"]){
+  const b=backend(),action=scenario.startsWith("scroll-")?{action:"scroll",deltaY:200}:scenario==="click-wheel"?{action:"click"}:{action:"type",value:"safe fixture"},plan={mode:"fixture-interactive",actions:[action]};let shots=0,changed=false;
   const call=async(name,args)=>{
    if(name==="screenshot"){shots++;changed=true;return {png:Buffer.alloc(40),width:1000,height:600}}
    const r=await b.call(name,args);
-   if(name==="eval"){Object.assign(r.value,{pointerX:100,pointerY:100,width:1000,height:600,clientWidth:1000,clientHeight:600,dpr:1});if(changed){if(scenario==="fill-click")r.value.clicks++;else r.value.wheels++}}
+   if(name==="eval"){Object.assign(r.value,{pointerX:100,pointerY:100,width:1000,height:600,clientWidth:1000,clientHeight:600,dpr:1});if(changed){if(scenario.endsWith("-click"))r.value.clicks++;else r.value.wheels++}}
    return r
   };
   const r=await runFixture({spec:{...spec,plan,fixtureKeepVisible:true},call,livePreview:async()=>({frames:1})});
-  assert.equal(b.calls.filter(x=>x.name===(action.action==="type"?"fill":"click")).length,1);
-  if(scenario==="fill-wheel"){assert.equal(r.status,"PASS_RELAY_FIXTURE");assert.equal(r.fieldWheelResettles,1);assert.equal(shots,2)}
+  assert.equal(b.calls.filter(x=>x.name===(action.action==="type"?"fill":action.action)).length,1);
+  if(["fill-wheel","scroll-wheel"].includes(scenario)){assert.equal(r.status,"PASS_RELAY_FIXTURE");assert.equal(r[scenario==="fill-wheel"?"fieldWheelResettles":"scrollWheelResettles"],1);assert.equal(shots,2)}
   else{assert.equal(r.status,"PRESERVED_NO_REPLAY");assert.equal(r.reason,"PREVIEW_INPUT_CHANGED");assert.equal(shots,1)}
  }
+});
+test("external-practice regression: unexpected physical or form effects cannot pass",async t=>{
+ for(const [scenario,action,reason] of [
+  ["click-missing","click","WITNESS_MISSING"],
+  ["click-double","click","CLICK_NOT_VERIFIED"],
+  ["click-input","click","CLICK_NOT_VERIFIED"],
+  ["type-click","type","TYPE_NOT_VERIFIED"],
+  ["scroll-input","scroll","SCROLL_NOT_VERIFIED"],
+  ["move-result","move","MOVE_NOT_VERIFIED"],
+  ["pause-raw","pause","PAUSED_DOCUMENT_CHANGED"]
+ ])await t.test(scenario,async()=>{
+  const b=backend();let changed=false,pauses=0;
+  const expected={click:"click",type:"fill",scroll:"scroll",move:"hover"}[action];
+  const a=action==="type"?{action,value:"safe fixture"}:action==="scroll"?{action,deltaY:200}:action==="pause"?{action,timeoutMs:1000}:{action};
+  const call=async(name,args)=>{
+   const r=await b.call(name,args);
+   if(name===expected)changed=true;
+   if(name==="eval"&&changed){
+    const p=r.value;
+    switch(scenario){
+     case "click-missing":delete p.rawClicks;break;
+     case "click-double":p.rawClicks++;break;
+     case "click-input":p.input="unexpected";break;
+     case "type-click":p.clicks++;p.result=p.input;break;
+     case "scroll-input":p.input="unexpected";break;
+     case "move-result":p.result="unexpected";break;
+     case "pause-raw":p.rawClicks++;break;
+    }
+   }
+   return r;
+  };
+  const r=await runFixture({spec:{...spec,plan:{mode:"fixture-interactive",actions:[a,{action:"snapshot"}]}},call,pauseGate:async()=>{pauses++;changed=true;return {resumed:true}}});
+  assert.equal(r.status,"PRESERVED_NO_REPLAY");assert.equal(r.reason,reason);
+  assert(!r.checks.includes(action));assert(!b.calls.some(x=>x.name==="snapshot"||x.name==="tabs"&&x.a.action==="close"));
+  if(expected)assert.equal(b.calls.filter(x=>x.name===expected).length,1);else assert.equal(pauses,1);
+ });
 });

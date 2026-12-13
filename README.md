@@ -147,3 +147,10 @@ node test/staged-legacy-execution-qa.mjs --scope-confirmed
 ```
 
 This proves staged gate execution compatibility for the existing explicit isolated Playwright fixture route; it does not activate or migrate the active router and does not establish compatibility for all old route schemas. The old R9 normal-profile public-content route leaves a task tab open and returns verified accessibility items; the new Browse public read closes its owned tab and returns bounded page text. Do not silently substitute one contract for the other. The authorized NovaCloud MSI session and an exposed compatible dispatch action are still required for live migration. The separate CloudComputer browser card cannot be assumed to attach to the MSI viewer. Real human Continue remains untested.
+
+
+## External-practice regression QA
+
+The controller now requires valid nonnegative trusted-event counters, exact one-step pointer-down/up/raw-click and button activation witnesses for a fixture click, unchanged input on click, unchanged result/button activation during fill, and unchanged form/physical-click witnesses during hover, scroll settling and pause. Only an already-verified fixture fill or scroll can trigger bounded read-only settling and image recapture for late wheel events. No input replay is permitted. Public-page text remains data; a fixed public-read plan does not interpret page text as additional tool instructions.
+
+Run `node --test test/*.test.mjs` (84 tests at this revision). The native isolated live-presence and ordinary Chrome live-fixture harnesses both passed. See VALIDATION.md for sources, reproduced failures and real test evidence. This is not a full browser-agent benchmark, unrestricted network/security acceptance or human handoff acceptance.
