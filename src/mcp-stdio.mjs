@@ -5,9 +5,9 @@ import { BROWSE_VERSION, requiredTools } from "./controller.mjs";
 const check=(ok,code)=>{if(!ok)throw Error(code);};
 // Only an operator-selected absolute, hash-verified executable is passed by fixture.mjs.
 // No shell, arbitrary command, secrets forwarding, or automatic reconnect.
-export async function connectBrowse(executable, {env={},stop=()=>false,requestTimeout=30000}={}){
+export async function connectBrowse(executable, {env={},stop=()=>false,requestTimeout=30000,spawnProcess=spawn}={}){
   check(isAbsolute(executable)&&!stop(),"LOCAL_EXECUTABLE_REQUIRED");
-  const child=spawn(executable,["mcp"],{shell:false,windowsHide:true,stdio:["pipe","pipe","pipe"],env});
+  const child=spawnProcess(executable,["mcp"],{shell:false,windowsHide:true,stdio:["pipe","pipe","pipe"],env});
   child.stderr.resume();child.stdin.on("error",()=>{});
   const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
   let id=0,ended=false,closing=false,exitCode=null;

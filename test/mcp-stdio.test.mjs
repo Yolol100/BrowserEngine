@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { connectBrowse } from "../src/mcp-stdio.mjs";
 
-const mock=String.raw`#!/usr/bin/env node
-const readline=require("node:readline");
+const mock=String.raw`const readline=require("node:readline");
 const fs=require("node:fs");
 const mode=process.env.WA_TEST_MODE;
 const schema=Object.fromEntries(["status","session_list","session_new","execute","session_delete"].map(name=>[name,{name,inputSchema:{properties:Object.fromEntries((name==="session_new"?["id","browser","allowedOrigins"]:name==="execute"?["session","code","timeoutMs"]:name==="session_delete"?["id"]:[]).map(k=>[k,{}]))}}]));
@@ -25,14 +25,13 @@ readline.createInterface({input:process.stdin}).on("line",line=>{
 });
 `;
 async function fixture(mode,fn){
-  if(process.platform==="win32")throw Error("This mock-transport suite needs a POSIX executable fixture; actual Windows transport acceptance remains separate.");
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"wa-mcp-transport-"));
-  const exe=path.join(root,"browse"),log=path.join(root,"calls.log");
-  fs.writeFileSync(exe,mock,{mode:0o700,flag:"wx"});fs.writeFileSync(log,"",{flag:"wx"});
-  const env={PATH:process.env.PATH,WA_TEST_MODE:mode,WA_TEST_LOG:log};
+  const mockFile=path.join(root,"mock-browse.cjs"),log=path.join(root,"calls.log");
+  fs.writeFileSync(mockFile,mock,{mode:0o600,flag:"wx"});fs.writeFileSync(log,"",{flag:"wx"});
+  const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>["PATH","SYSTEMROOT","WINDIR","COMSPEC","PATHEXT","TEMP","TMP"].includes(k.toUpperCase()))),WA_TEST_MODE:mode,WA_TEST_LOG:log};
   let client;
   try{
-    const open=async(options={})=>{client=await connectBrowse(exe,{env,requestTimeout:400,...options});return client;};
+    const open=async(options={})=>{client=await connectBrowse(process.execPath,{env,requestTimeout:1000,spawnProcess:(exe,args,opts)=>spawn(exe,[mockFile,...args],opts),...options});return client;};
     await fn(open,()=>fs.readFileSync(log,"utf8").trim().split("\n").filter(Boolean));
   }finally{if(client)await client.close();fs.rmSync(root,{recursive:true,force:true});}
 }
