@@ -5,16 +5,16 @@ import {TaskLease} from "../src/lease.mjs";
 const id="wa-0123456789abcdef01234567",url="http://127.0.0.1:12345/qa/"+id,title="WA Browse QA "+id;
 const spec={sessionId:id,url,title,browserId:"qa-browser",buildId:BROWSE_PIN.buildId,relayPort:19997,relayInstance:"fixture",relayPid:1234};
 function backend(fault=""){
- let opened=false,closed=false,stopped=false,calls=[];
+ let opened=false,closed=false,stopped=false,calls=[],keepVisible=false;
  const p={url,title,doc:123,marker:id,moves:0,clicks:0,wheels:0,input:"",result:"Waiting",scroll:0};
  const tab={tab:55,id,group:"WA QA "+id,browser:spec.browserId,lent:false,busy:false,url,title,allowedOrigins:[new URL(url).origin],keepOpen:true};
- function info(){return {...tab,...(fault==="lent"?{lent:true}:{}),...(fault==="scope"?{allowedOrigins:["https://example.com"]}:{}),...(fault==="busy"?{busy:true}:{})};}
+ function info(){return {...tab,keepVisible,...(fault==="lent"?{lent:true}:{}),...(fault==="scope"?{allowedOrigins:["https://example.com"]}:{}),...(fault==="busy"?{busy:true}:{})};}
  const summary=()=>({...info(),owner:"relay",targetId:"t55"});
  const call=async(name,a)=>{
   calls.push({name,a});
   if(name==="status")return {connected:fault!=="offline",relay:{version:BROWSE_VERSION,endpoint:"http://127.0.0.1:19997",instanceId:fault==="restart"&&opened?"other":"fixture",pid:1234},extension:{connected:true,protocolCompatible:true,browsers:[{id:spec.browserId,connected:true},...(fault==="extra-browser"?[{id:"other",connected:true}]:[])]},tabs:opened&&!closed||fault==="collision"||fault==="linger"&&closed?[summary()]:[],autoUpdate:{effective:fault==="update"?"on":"off"}};
   if(name==="tabs"){
-   if(a.action==="new"){opened=true;assert.deepEqual(a.allowedOrigins,[new URL(url).origin]);assert.equal(a.id,id);return {...info(),busy:true,title:"",...(fault==="existed"?{existed:true}:{})};}
+   if(a.action==="new"){opened=true;keepVisible=a.keepVisible;assert.deepEqual(a.allowedOrigins,[new URL(url).origin]);assert.equal(a.id,id);return {...info(),busy:true,title:"",...(fault==="existed"?{existed:true}:{})};}
    if(a.action==="list")return {tabs:opened&&!closed?[info()]:[]};
    if(a.action==="close"){assert.equal(a.tab,55);if(fault==="close")throw Error("RPC_OUTCOME_UNCERTAIN");closed=true;return {closed:[55]};}
   }
@@ -55,4 +55,12 @@ test("native handoff requires explicit scope and continued result, never timeout
  const plan={mode:"fixture-interactive",actions:[{action:"handoff",timeoutSeconds:5},{action:"snapshot"}]};
  assert.throws(()=>taskSpec({...spec,plan}),/INVALID_FIXTURE_PLAN/);
  for(const fault of ["","handoff"]){const b=backend(fault);const r=await runFixture({spec:{...spec,plan,allowHandoff:true},call:b.call});assert.equal(r.status,fault?"PRESERVED_NO_REPLAY":"PASS_RELAY_FIXTURE");assert.equal(b.calls.filter(x=>x.name==="handoff").length,1);if(fault)assert(!b.calls.some(x=>x.name==="snapshot"||x.name==="tabs"&&x.a.action==="close"));else assert.equal(r.handoffCount,1)}
+});
+
+test("native keepVisible is restricted to explicit synthetic fixture scope",async()=>{
+ const b=backend(),r=await runFixture({spec:{...spec,fixtureKeepVisible:true},call:b.call});
+ assert.equal(r.status,"PASS_RELAY_FIXTURE");
+ assert.equal(b.calls.find(x=>x.name==="tabs"&&x.a.action==="new").a.keepVisible,true);
+ assert.throws(()=>taskSpec({...spec,fixtureKeepVisible:true,request:{mode:"public-read",url:"https://www.iana.org/help/example-domains",title:"Example Domains",marker:"Example Domains"}}),/PUBLIC_TASK_INTERACTION_REFUSED/);
+ assert.throws(()=>taskSpec({...spec,fixtureKeepVisible:"true"}),/PUBLIC_TASK_INTERACTION_REFUSED/);
 });

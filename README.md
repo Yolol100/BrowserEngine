@@ -87,3 +87,22 @@ node src/recover-daily-fixture.mjs --scope-confirmed --session <exact-session-id
 Recovery proves the exact paired browser, relay, native task tab and loopback origin, physical one-tab group and existing tab preservation. It closes only that synthetic tab and never replays an uncertain action. A mismatched scope or uncertain close preserves state.
 
 Daily public reads and the scoped pause-only QA work. Ordinary Chrome click and wheel acceptance is still blocked: the same store extension and pinned runtime pass both in disposable Chromium but the daily profile does not. Do not use the synthetic CLI for real websites, promote the daily route or retire Playwright. Human takeover, visual cursor quality, shared legacy atomic exclusion and long general tasks remain unaccepted.
+
+
+## Daily Chrome input repair and unified candidate entry
+
+This section supersedes the earlier ordinary-Chrome click/wheel blocker for the explicitly scoped synthetic fixture. Use the existing native Browse runtime with its documented per-owned-tab keepVisible option, only in the explicit fixture modes. No global foreground permission, Chrome preference change or public-read focus emulation is required. The native controller independently verifies trusted clicks and wheel events; a bounded read-only scroll settling check prevents following input/pause until the document is stable.
+
+```powershell
+node src/browser-task.mjs --scope-confirmed --task <absolute-public-read-json>
+node test/daily-interactive-qa.mjs --scope-confirmed --visible
+node src/browser-task.mjs --scope-confirmed --fixture-handoff-task <absolute-synthetic-plan-json>
+node src/browser-task.mjs --scope-confirmed --fixture-preview-task <absolute-synthetic-plan-json>
+node src/browser-task.mjs --scope-confirmed --legacy-plan-only <absolute-legacy-plan-json>
+```
+
+The new candidate entry defaults to Browse for the existing public-read schema; unsupported tasks refuse and there is no implicit fallback. The durable shared browser lease is used by the daily Browse CLI and the new pinned legacy plan-only gate, with serialized synthetic recovery. It does not protect direct calls to the unchanged active legacy launcher; actual active-router migration is not accepted. The owned pending record replacement only retries bounded transient local file-rename errors after checking its owner, never browser actions.
+
+Native handoff is enabled only for an explicitly scoped synthetic plan. A real user must complete the official handoff UI; a timeout preserves the exact task without replay. The task preview uses native viewport screenshot bytes and a trusted pointer-event witness from only its own synthetic document. A separate renderer provides a black pointer, blue glow and status bar, and an independent disposable rendering witness checks exact geometry (including scrollbar-excluded client viewport). This is a verified preview frame, not continuous live cursor or a modified Chrome extension; neither screenshot nor private configuration is stored in Git. Playwright is used only as the independent rendering test witness, not as this task motor.
+
+Daily interactive synthetic input, the repeated scoped plan and timeout recovery are accepted. Genuine user continuation, live-view integration, migration of the actual old router to the shared gate, and general interactive external-site acceptance remain required for unrestricted release. Main and the existing daily router are unchanged.
