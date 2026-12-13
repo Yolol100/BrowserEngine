@@ -14,7 +14,7 @@ function backend(fault=""){
   calls.push({name,a});
   if(name==="status")return {connected:fault!=="offline",relay:{version:BROWSE_VERSION,endpoint:"http://127.0.0.1:19997",instanceId:fault==="restart"&&opened?"other":"fixture",pid:1234},extension:{connected:true,protocolCompatible:true,browsers:[{id:spec.browserId,connected:true},...(fault==="extra-browser"?[{id:"other",connected:true}]:[])]},tabs:opened&&!closed||fault==="collision"||fault==="linger"&&closed?[summary()]:[],autoUpdate:{effective:fault==="update"?"on":"off"}};
   if(name==="tabs"){
-   if(a.action==="new"){opened=true;assert.deepEqual(a.allowedOrigins,[new URL(url).origin]);assert.equal(a.id,id);return {...info(),...(fault==="existed"?{existed:true}:{})};}
+   if(a.action==="new"){opened=true;assert.deepEqual(a.allowedOrigins,[new URL(url).origin]);assert.equal(a.id,id);return {...info(),busy:true,title:"",...(fault==="existed"?{existed:true}:{})};}
    if(a.action==="list")return {tabs:opened&&!closed?[info()]:[]};
    if(a.action==="close"){assert.equal(a.tab,55);if(fault==="close")throw Error("RPC_OUTCOME_UNCERTAIN");closed=true;return {closed:[55]};}
   }
@@ -37,3 +37,5 @@ for(const [fault,reason] of [["lent","OWNED_TAB_CHANGED"],["scope","TAB_SCOPE_CH
 for(const [fault,reason] of [["linger","TAB_STILL_REPORTED"],["close","RPC_OUTCOME_UNCERTAIN"]])test("uncertain close no replay: "+fault,async()=>{const {b,out}=await run(fault);assert.equal(out.status,"PRESERVED_NO_REPLAY");assert.equal(out.reason,reason);assert.equal(b.calls.filter(x=>x.name==="tabs"&&x.a.action==="close").length,1);});
 test("STOP prevents all calls",async()=>{const b=backend();const out=await runFixture({spec,call:b.call,stop:()=>true});assert.equal(out.status,"BLOCKED");assert.equal(b.calls.length,0);});
 test("exclusive lease rejects overlap and stale generation",async()=>{const l=new TaskLease();let release,old;const first=l.run("tab",c=>{old=c;return new Promise(r=>{release=r});});await assert.rejects(l.run("tab",()=>{}),/LEASE_BUSY/);release();await first;assert.throws(old,/STALE_LEASE/);await l.run("tab",async c=>c());});
+
+test("failed click is not counted as a verified step",async()=>{const {out}=await run("click");assert(!out.checks.includes("click"));});

@@ -40,8 +40,8 @@ export async function runFixture({call,spec,stop=()=>false,record=()=>{}}){
    check(browser.id===s.browserId&&browser.connected===true&&!browser.unresponsive,"QA_BROWSER_NOT_READY");
    return r.tabs;
   }
-  function assertTab(t,full=false){
-   check(t&&t.tab===tab&&t.id===s.sessionId&&t.group===s.group&&t.browser===s.browserId&&t.lent===false&&!t.busy&&!t.handoff&&!t.crashed&&!t.opener&&t.url===s.url&&t.title===s.title,"OWNED_TAB_CHANGED");
+  function assertTab(t,full=false,creating=false){
+   check(t&&t.tab===tab&&t.id===s.sessionId&&t.group===s.group&&t.browser===s.browserId&&t.lent===false&&!t.handoff&&!t.crashed&&!t.opener&&(creating?(t.url===s.url||t.url==="about:blank"):(!t.busy&&t.url===s.url&&t.title===s.title)),"OWNED_TAB_CHANGED");
    if(full)check(Array.isArray(t.allowedOrigins)&&t.allowedOrigins.length===1&&t.allowedOrigins[0]===s.origin&&!t.readOnly&&!t.keepVisible&&t.keepOpen===true,"TAB_SCOPE_CHANGED");
    else{
     check(t.owner==="relay"&&typeof t.targetId==="string"&&t.targetId.length>0,"TAB_OWNERSHIP_NOT_PROVEN");
@@ -49,25 +49,25 @@ export async function runFixture({call,spec,stop=()=>false,record=()=>{}}){
    }
   }
   async function own(){
-   assertTab(one(await status(),"EXACT_ONE_QA_TAB_REQUIRED"));
    const l=await invoke("tabs",{action:"list",group:s.group});
    assertTab(one(l.tabs,"EXACT_ONE_OWNED_GROUP_TAB"),true);
+   assertTab(one(await status(),"EXACT_ONE_QA_TAB_REQUIRED"));
   }
   async function readProof(){const r=await invoke("eval",{tab,expression:proofExpression,timeout:5000});return proof(r.value,s,doc);}
-  async function step(action,fn){phase=action;save();await own();const before=await readProof();const r=await fn(before);await own();const after=await readProof();receipt.checks.push(action);save();return {r,before,after};}
+  async function step(action,fn,verify=()=>{}){phase=action;save();await own();const before=await readProof();const r=await fn(before);await own();const after=await readProof();verify({r,before,after});receipt.checks.push(action);save();}
   try{
    check((await status()).length===0,"EXISTING_QA_TABS");
    phase="new";dispatched=true;save();
    const t=await invoke("tabs",{action:"new",id:s.sessionId,group:s.group,url:s.url,browser:s.browserId,allowedOrigins:[s.origin],keepOpen:true,keepVisible:false});
-   check(t.existed!==true&&Number.isSafeInteger(t.tab)&&t.tab>0,"NEW_TAB_UNVERIFIED");tab=t.tab;assertTab(t,true);await own();last=await readProof();doc=last.doc;receipt.checks.push("navigate");save();
+   check(t.existed!==true&&Number.isSafeInteger(t.tab)&&t.tab>0,"NEW_TAB_UNVERIFIED");tab=t.tab;assertTab(t,true,true);await own();last=await readProof();doc=last.doc;receipt.checks.push("navigate");save();
    await step("snapshot",async()=>{const r=await invoke("snapshot",{tab,frames:false});check(typeof r.text==="string"&&r.text.includes(s.title),"SNAPSHOT_UNVERIFIED");return r;});
-   await step("move",async()=>invoke("hover",{tab,selector:"#go",timeout:5000})).then(({before,after})=>{check(after.moves>before.moves,"MOVE_NOT_VERIFIED");});
-   await step("type",async()=>invoke("fill",{tab,selector:"#field",value:FIXTURE_TEXT,timeout:5000})).then(({after})=>{check(after.input===FIXTURE_TEXT,"TYPE_NOT_VERIFIED");});
-   await step("click",async()=>invoke("click",{tab,selector:"#go",timeout:5000})).then(({before,after})=>{check(after.clicks===before.clicks+1&&after.result===FIXTURE_TEXT,"CLICK_NOT_VERIFIED");});
-   await step("scroll",async()=>invoke("scroll",{tab,deltaY:400,timeout:5000})).then(({before,after})=>{check(after.scroll>before.scroll,"SCROLL_NOT_VERIFIED");receipt.wheelWitness=after.wheels>before.wheels;});
+   await step("move",async()=>invoke("hover",{tab,selector:"#go",timeout:5000}),({before,after})=>{check(after.moves>before.moves,"MOVE_NOT_VERIFIED");});
+   await step("type",async()=>invoke("fill",{tab,selector:"#field",value:FIXTURE_TEXT,timeout:5000}),({after})=>{check(after.input===FIXTURE_TEXT,"TYPE_NOT_VERIFIED");});
+   await step("click",async()=>invoke("click",{tab,selector:"#go",timeout:5000}),({before,after})=>{check(after.clicks===before.clicks+1&&after.result===FIXTURE_TEXT,"CLICK_NOT_VERIFIED");});
+   await step("scroll",async()=>invoke("scroll",{tab,deltaY:400,timeout:5000}),({before,after})=>{check(after.scroll>before.scroll,"SCROLL_NOT_VERIFIED");receipt.wheelWitness=after.wheels>before.wheels;});
    phase="close";save();await own();await readProof();guard();
    const closed=await invoke("tabs",{action:"close",tab});
-   check(Array.isArray(closed.closed)&&closed.closed.length===1&&closed.closed[0]===tab,"CLOSE_UNCERTAIN");
+   check(Array.isArray(closed.closed)&&closed.closed.length===1&&closed.closed[0]===tab&&!(closed.failed?.length)&&!(closed.released?.length),"CLOSE_UNCERTAIN");
    check((await status()).length===0,"TAB_STILL_REPORTED");
    const remaining=await invoke("tabs",{action:"list",group:s.group});check(Array.isArray(remaining.tabs)&&remaining.tabs.length===0,"GROUP_STILL_REPORTED");
    receipt.cleanup="RELAY_TAB_ABSENT";receipt.status="PASS_RELAY_FIXTURE";phase="complete";save();
