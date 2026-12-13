@@ -15,7 +15,7 @@ The upstream CI build for the exact source pin is [Release run 379](https://gith
 
 ## Dedicated QA only
 
-The existing fixture CLI requires a reviewed binary (exact pinned Windows SHA-256), dedicated local Browse home (named qa-state-*), pinned port, matching build ID and an explicitly paired dedicated QA browser. Local JSON config fields: browseExecutable, browserId, buildId, relayPort, runtimeHome, sha256. The relay must already be running in that dedicated home; automatic startup is disabled. No real website, credentials, general scripts or arbitrary tab access.
+The existing fixture CLI requires a reviewed binary (exact pinned Windows SHA-256), dedicated local Browse home (named qa-state-*), pinned port, matching build ID and an explicitly paired dedicated QA browser. Local JSON config fields: browseExecutable, browserId, buildId, relayPort, runtimeHome, sha256. The relay must already be running in that dedicated home; automatic startup is disabled. Before MCP startup, the local version response must match the private Browse relay.json port, PID and instance ID in that exact home. A filename or matching version label is not enough. No real website, credentials, general scripts or arbitrary tab access.
 
 ```
 node src/fixture.mjs --scope-confirmed --config /absolute/path/to/private-config.json

@@ -5,6 +5,7 @@ import http from "node:http";
 import { createHash,randomBytes } from "node:crypto";
 import { runFixture,newSessionId,BROWSE_PIN,BROWSE_VERSION } from "./controller.mjs";
 import { connectBrowse } from "./mcp-stdio.mjs";
+import { verifyLocalRelay } from "./relay-identity.mjs";
 const check=(ok,code)=>{if(!ok)throw Error(code);};
 const allowedEnv=new Set(["PATH","PATHEXT","SYSTEMROOT","WINDIR","COMSPEC","HOME","USERPROFILE","LOCALAPPDATA","APPDATA","TEMP","TMP","TMPDIR","LANG","USERNAME","USER","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_RUNTIME_DIR","PROGRAMFILES","PROGRAMFILES(X86)","PROGRAMDATA"]);
 let client,server,claimed=false,transportAttempted=false,finished=false,pending,stopFile,output={status:"BLOCKED"};
@@ -27,7 +28,8 @@ try{
   pending=path.join(root,"pending.json");stopFile=path.join(root,"STOP");
   const stop=()=>fs.existsSync(stopFile)||(process.platform==="win32"&&!!process.env.LOCALAPPDATA&&fs.existsSync(path.join(process.env.LOCALAPPDATA,"BrowserControl","STOP")));
   check(!stop(),"STOP_ACTIVE");
-  fs.writeFileSync(pending,JSON.stringify({sessionId:id,phase:"preflight",dispatched:false}),{flag:"wx",mode:0o600});claimed=true;
+  try{fs.writeFileSync(pending,JSON.stringify({sessionId:id,phase:"preflight",dispatched:false}),{flag:"wx",mode:0o600});claimed=true;}
+  catch(e){if(e?.code==="EEXIST")throw Error("EXISTING_PENDING_TASK");throw e;}
   const record=value=>{
     check(fs.lstatSync(pending).isFile()&&!fs.lstatSync(pending).isSymbolicLink()&&JSON.parse(fs.readFileSync(pending,"utf8")).sessionId===id,"PENDING_RECORD_CHANGED");
     const tmp=pending+"."+randomBytes(6).toString("hex")+".tmp";
@@ -46,6 +48,7 @@ try{
   const response=await fetch("http://127.0.0.1:"+config.relayPort+"/version",{signal:AbortSignal.timeout(3000),redirect:"error"});
   check(response.ok,"REVIEWED_RELAY_REQUIRED");const v=await response.json();
   check(v.version===BROWSE_VERSION&&v.buildId===config.buildId&&typeof v.instanceId==="string"&&Number.isSafeInteger(v.pid),"REVIEWED_RELAY_REQUIRED");
+  verifyLocalRelay(runtimeHome,config.relayPort,v);
   check(!stop(),"STOP_ACTIVE");
   transportAttempted=true;
   client=await connectBrowse(executable,{env,stop});
