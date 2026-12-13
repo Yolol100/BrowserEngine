@@ -55,7 +55,7 @@ export async function runTask({call,spec,stop=()=>false,record=()=>{}}){
   }
   function assertTab(t,full=false,creating=false){
    check(t&&t.tab===tab&&t.id===s.sessionId&&t.group===s.group&&t.browser===s.browserId&&t.lent===false&&!t.handoff&&!t.crashed&&!t.opener&&(creating?(t.url===s.url||t.url==="about:blank"):(!t.busy&&t.url===s.url&&t.title===s.title)),"OWNED_TAB_CHANGED");
-   if(full)check(Array.isArray(t.allowedOrigins)&&t.allowedOrigins.length===1&&t.allowedOrigins[0]===s.origin&&Boolean(t.readOnly)===Boolean(s.publicTask)&&!t.keepVisible&&t.keepOpen===true,"TAB_SCOPE_CHANGED");
+   if(full)check(Array.isArray(t.allowedOrigins)&&t.allowedOrigins.length===1&&t.allowedOrigins[0]===s.origin&&(s.publicTask?t.readOnly===true:t.readOnly===false||t.readOnly===undefined)&&!t.keepVisible&&t.keepOpen===true,"TAB_SCOPE_CHANGED");
    else{
     check(t.owner==="relay"&&typeof t.targetId==="string"&&t.targetId.length>0,"TAB_OWNERSHIP_NOT_PROVEN");
     if(target===undefined)target=t.targetId;else check(t.targetId===target,"TARGET_REPLACED");

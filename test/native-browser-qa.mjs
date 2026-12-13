@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import {BROWSE_PIN,BROWSE_VERSION,newSessionId} from "../src/controller.mjs";
 import {connectBrowse} from "../src/mcp-stdio.mjs";
 // Standalone, explicitly approved disposable-browser test; never part of npm test.
-if(process.argv.length!==4||process.argv[2]!=="--scope-confirmed"||!path.isAbsolute(process.argv[3]))throw Error("EXPLICIT_QA_SCOPE_REQUIRED");
+if(![4,5].includes(process.argv.length)||process.argv[2]!=="--scope-confirmed"||!path.isAbsolute(process.argv[3])||(process.argv.length===5&&process.argv[4]!=="--public-read-example"))throw Error("EXPLICIT_QA_SCOPE_REQUIRED");
+const publicExample=process.argv[4]==="--public-read-example";
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"../.runtime");
 const exe=path.join(root,"verified-windows","windows-x64","browse.exe"),ext=path.join(root,"extension");
 const state=fs.mkdtempSync(path.join(root,"qa-state-")),profile=path.join(state,"chromium-profile"),home=path.join(state,"qa-state-relay");
@@ -71,10 +72,10 @@ try{
  const configPath=path.join(state,"config.json");
  fs.writeFileSync(configPath,JSON.stringify({browseExecutable:exe,browserId,buildId:BROWSE_PIN.buildId,relayPort:port,runtimeHome:home,sha256:BROWSE_PIN.windowsArtifact.exeSha256}),{flag:"wx",mode:0o600});
  const childEnv={...env,HOME:cliHome,USERPROFILE:cliHome,...(process.env.LOCALAPPDATA?{LOCALAPPDATA:process.env.LOCALAPPDATA}:{})};
- async function runCli(observe=async()=>{}){
+ async function runCli(observe=async()=>{},taskFile){
   assert(!stop(),"STOP_ACTIVE");
   let out="",err="",finished=false;
-  cli=spawn(process.execPath,[path.resolve(root,"../src/fixture.mjs"),"--scope-confirmed","--config",configPath],{env:childEnv,shell:false,windowsHide:true,stdio:["ignore","pipe","pipe"]});
+  cli=spawn(process.execPath,[path.resolve(root,"../src/fixture.mjs"),"--scope-confirmed","--config",configPath,...(taskFile?["--task",taskFile]:[])],{env:childEnv,shell:false,windowsHide:true,stdio:["ignore","pipe","pipe"]});
   cli.on("error",()=>{});cli.stdout.on("data",b=>{out+=b.toString();});cli.stderr.on("data",b=>{err+=b.toString();});
   cliExit=new Promise(r=>cli.once("close",code=>{finished=true;r(code);}));
   const deadline=Date.now()+60000;
@@ -114,8 +115,36 @@ try{
  assert(!extraTask&&Object.values(receipt.physical).every(Boolean),"PHYSICAL_CLEANUP_FAILED");
  assert.equal((await client.call("status")).tabs.length,0,"RELAY_TAB_REMAINS");
  receipt.status="PASS_NATIVE_CLI_ISOLATED";
+ if(publicExample){
+  phase="public_read";
+  const publicUrl="https://example.com/",file=path.join(state,"public-task.json");
+  fs.writeFileSync(file,JSON.stringify({mode:"public-read",url:publicUrl,title:"Example Domain",marker:"Example Domain"}),{flag:"wx",mode:0o600});
+  const inspect=()=>worker.evaluate(async url=>{
+   const tabs=await chrome.tabs.query({}),groups=await chrome.tabGroups.query({});
+   const matching=tabs.filter(x=>x.url===url),sentinel=tabs.find(x=>x.title==="WA untouched QA sentinel");
+   return {tasks:matching.map(t=>({id:t.id,active:t.active,groupId:t.groupId,owned:groups.some(g=>g.id===t.groupId&&typeof g.title==="string"&&g.title.startsWith("WA QA wa-")&&g.title.endsWith("\u2063"))})),sentinel:sentinel?{id:sentinel.id,active:sentinel.active}:null,groups:groups.map(g=>g.id)};
+  },publicUrl);
+  const initial=await inspect();assert.equal(initial.tasks.length,0);
+  let opened=null,foreground=false,overlap=false;
+  const result=await runCli(async()=>{
+   const x=await inspect();if(x.tasks.length>1)overlap=true;
+   for(const t of x.tasks){
+    if(t.active||x.sentinel?.id!==base.sentinel.id||!x.sentinel.active)foreground=true;
+    if(t.owned&&t.groupId>=0){if(opened)assert.equal(t.id,opened.id,"PUBLIC_TAB_CHANGED");else opened=t;}
+   }
+  },file);
+  const last=await inspect(),r=result.result;
+  const snapshotVerified=typeof r.content==="string"&&r.content.includes("Example Domain");
+  receipt.publicRead={status:r.status,reason:r.reason??null,checks:r.checks??[],exitCode:result.code,snapshotVerified,pendingCleared:r.pendingCleared===true,transportClosed:r.transportClosed===true,physical:{created:!!opened,closed:!!opened&&last.tasks.length===0,background:!foreground,sentinelPreserved:last.sentinel?.id===base.sentinel.id&&last.sentinel.active,groupRemoved:!!opened&&!last.groups.includes(opened.groupId)&&last.groups.length===initial.groups.length}};
+  assert.equal(result.code,0,r.reason||"PUBLIC_READ_FAILED");
+  assert.equal(r.status,"PASS_PUBLIC_READ");assert.deepEqual(r.checks,["navigate","snapshot"]);
+  assert(snapshotVerified&&r.pendingCleared&&r.transportClosed&&!fs.existsSync(pending),"PUBLIC_RESULT_NOT_VERIFIED");
+  assert(!overlap&&Object.values(receipt.publicRead.physical).every(Boolean),"PUBLIC_PHYSICAL_WITNESS_FAILED");
+  assert.equal((await client.call("status")).tabs.length,0,"PUBLIC_TAB_REMAINS");
+  receipt.status="PASS_NATIVE_PUBLIC_READ";
+ }
 
-}catch(e){receipt.phase=phase;receipt.reason=String(e.message).replace(/(?:chrome-extension|https?):\/\/\S+/g,"[url]").replace(/[A-Z0-9]{4}-[A-Z0-9]{4}/g,"[redacted]").slice(0,180);process.exitCode=1;}
+}catch(e){receipt.status="FAIL";receipt.phase=phase;receipt.reason=String(e.message).replace(/(?:chrome-extension|https?):\/\/\S+/g,"[url]").replace(/[A-Z0-9]{4}-[A-Z0-9]{4}/g,"[redacted]").slice(0,180);process.exitCode=1;}
 finally{
  receipt.cliProcessClosed=await end(cli,cliExit);
  if(client)try{receipt.mcpClosed=await client.close();}catch{receipt.mcpClosed=false;}
