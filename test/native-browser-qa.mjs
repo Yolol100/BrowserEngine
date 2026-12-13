@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import net from "node:net";
 import {spawn} from "node:child_process";
@@ -6,24 +7,42 @@ import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
 import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
-import {BROWSE_PIN,BROWSE_VERSION,newSessionId} from "../src/controller.mjs";
+import {BROWSE_PIN,BROWSE_VERSION,newSessionId,parsePublicTask} from "../src/controller.mjs";
 import {connectBrowse} from "../src/mcp-stdio.mjs";
-// Standalone, explicitly approved disposable-browser test; never part of npm test.
-if(![4,5].includes(process.argv.length)||process.argv[2]!=="--scope-confirmed"||!path.isAbsolute(process.argv[3])||(process.argv.length===5&&process.argv[4]!=="--public-read-example"))throw Error("EXPLICIT_QA_SCOPE_REQUIRED");
-const publicExample=process.argv[4]==="--public-read-example";
+// Shared disposable-browser lifecycle: regression QA or one explicit public task.
+// No normal-profile connection, persistent pairing, or background service.
+const args=process.argv.slice(2);
+const taskOnly=args.length===4&&args[2]==="--task";
+if(args[0]!=="--scope-confirmed"||typeof args[1]!=="string"||!path.isAbsolute(args[1])||!(args.length===2||args.length===3&&args[2]==="--public-read-example"||taskOnly))throw Error("EXPLICIT_QA_SCOPE_REQUIRED");
+const publicExample=args[2]==="--public-read-example";
+let publicTask;
+if(taskOnly){
+ const f=args[3];
+ if(!path.isAbsolute(f))throw Error("INVALID_PUBLIC_TASK_FILE");
+ const st=fs.lstatSync(f);
+ if(!st.isFile()||st.isSymbolicLink()||st.size<2||st.size>8192)throw Error("INVALID_PUBLIC_TASK_FILE");
+ publicTask=parsePublicTask(JSON.parse(fs.readFileSync(f,"utf8")));
+}
+
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"../.runtime");
 const exe=path.join(root,"verified-windows","windows-x64","browse.exe"),ext=path.join(root,"extension");
-const state=fs.mkdtempSync(path.join(root,"qa-state-")),profile=path.join(state,"chromium-profile"),home=path.join(state,"qa-state-relay");
+let state,profile,home;
 const stopFile=process.env.LOCALAPPDATA?path.join(process.env.LOCALAPPDATA,"BrowserControl","STOP"):null;
-const stop=()=>!!stopFile&&fs.existsSync(stopFile);
-const port=19997,id=newSessionId();
-let relay,pair,client,context,worker,relayExit,pairExit,cli,cliExit,receipt={status:"FAIL",scope:"disposable Chromium QA profile, native Browse only"},phase="preflight";
+const privateRoot=path.join(os.homedir(),".webactueel-browserengine");
+const stop=()=>!!stopFile&&fs.existsSync(stopFile)||fs.existsSync(path.join(privateRoot,"STOP"));
+const port=19997,id=newSessionId(),runLock=path.join(root,"isolated-run.lock");
+let claimed=false,resultText,cliForced=false;
+let relay,pair,client,context,worker,relayExit,pairExit,cli,cliExit,receipt={status:"FAIL",scope:"disposable Chromium profile, native Browse only",mode:taskOnly?"public-task":"regression"},phase="preflight";
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function launch(args,env){const c=spawn(exe,args,{env,shell:false,windowsHide:true,stdio:["ignore","pipe","pipe"]});c.on("error",()=>{});c.stderr.resume();const exit=new Promise(r=>c.once("close",code=>r(code)));return {c,exit};}
 async function end(c,exit){if(!c)return true;if(c.exitCode===null&&c.signalCode===null){c.kill();await Promise.race([exit,sleep(3000)]);}return c.exitCode!==null||c.signalCode!==null;}
 async function free(p){const s=net.createServer();await new Promise((resolve,reject)=>s.once("error",()=>reject(Error("BROWSE_PORT_ALREADY_IN_USE"))).listen(p,"127.0.0.1",resolve));await new Promise(r=>s.close(r));}
 try{
  assert(!stop(),"STOP_ACTIVE");
+ assert(!fs.existsSync(path.join(privateRoot,"pending.json")),"EXISTING_PENDING_TASK");
+ assert(!fs.existsSync(runLock),"EXISTING_ISOLATED_RUN");
+ fs.writeFileSync(runLock,JSON.stringify({id,pid:process.pid}),{flag:"wx",mode:0o600});claimed=true;
+ state=fs.mkdtempSync(path.join(root,"qa-state-"));profile=path.join(state,"chromium-profile");home=path.join(state,"qa-state-relay");
  assert.equal(createHash("sha256").update(fs.readFileSync(exe)).digest("hex"),BROWSE_PIN.windowsArtifact.exeSha256,"BINARY_CHANGED");
  for(const p of [19988,19990,19991,19992,19993,19994,19995,19996,19997])await free(p);
  fs.mkdirSync(home);const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>["PATH","SYSTEMROOT","WINDIR","COMSPEC","PATHEXT","TEMP","TMP","PROGRAMFILES","PROGRAMFILES(X86)","PROGRAMDATA"].includes(k.toUpperCase())));
@@ -84,6 +103,7 @@ try{
   assert(out.length<100000&&err.length<100000,"UNEXPECTED_CLI_OUTPUT");
   const result=JSON.parse(out.trim());cli=null;return {code,result};
  }
+ if(!taskOnly){
  // These two refusal probes use synthetic private state only.
  fs.writeFileSync(privateStop,"QA stop",{flag:"wx",mode:0o600});
  const stopped=await runCli();assert.equal(stopped.code,2);assert.equal(stopped.result.status,"BLOCKED");assert.equal(stopped.result.reason,"STOP_ACTIVE");assert.equal(fs.existsSync(pending),false);
@@ -115,10 +135,12 @@ try{
  assert(!extraTask&&Object.values(receipt.physical).every(Boolean),"PHYSICAL_CLEANUP_FAILED");
  assert.equal((await client.call("status")).tabs.length,0,"RELAY_TAB_REMAINS");
  receipt.status="PASS_NATIVE_CLI_ISOLATED";
- if(publicExample){
+ }
+ if(publicExample||taskOnly){
   phase="public_read";
-  const publicUrl="https://www.iana.org/help/example-domains",file=path.join(state,"public-task.json");
-  fs.writeFileSync(file,JSON.stringify({mode:"public-read",url:publicUrl,title:"Example Domains",marker:"Example Domains"}),{flag:"wx",mode:0o600});
+  const task=publicTask??{mode:"public-read",url:"https://www.iana.org/help/example-domains",title:"Example Domains",marker:"Example Domains"};
+  const publicUrl=task.url,file=path.join(state,"public-task.json");
+  fs.writeFileSync(file,JSON.stringify(task),{flag:"wx",mode:0o600});
   const inspect=()=>worker.evaluate(async url=>{
    const tabs=await chrome.tabs.query({}),groups=await chrome.tabGroups.query({});
    const matching=tabs.filter(x=>x.url===url),sentinel=tabs.find(x=>x.title==="WA untouched QA sentinel");
@@ -134,9 +156,9 @@ try{
    }
   },file);
   const last=await inspect(),r=result.result;
-  const textVerified=typeof r.content==="string"&&r.content.includes("Example Domains");
+  const textVerified=typeof r.content==="string"&&r.content.length<=12000&&r.content.includes(task.marker);
   receipt.publicRead={status:r.status,reason:r.reason??null,checks:r.checks??[],exitCode:result.code,textVerified,pendingCleared:r.pendingCleared===true,transportClosed:r.transportClosed===true,physical:{created:!!opened,closed:!!opened&&last.tasks.length===0,background:!foreground,sentinelPreserved:last.sentinel?.id===base.sentinel.id&&last.sentinel.active,groupRemoved:!!opened&&!last.groups.includes(opened.groupId)&&last.groups.length===initial.groups.length}};
-  if(result.code!==0){
+  if(result.code!==0&&!taskOnly){
    receipt.publicRead.readDiagnostic=r.readDiagnostic??null;
    // The fixture is explicitly the public documentation page, in our own
    // disposable browser. Independently observe its actual text on refusal.
@@ -151,17 +173,27 @@ try{
   assert(textVerified&&r.pendingCleared&&r.transportClosed&&!fs.existsSync(pending),"PUBLIC_RESULT_NOT_VERIFIED");
   assert(!overlap&&Object.values(receipt.publicRead.physical).every(Boolean),"PUBLIC_PHYSICAL_WITNESS_FAILED");
   assert.equal((await client.call("status")).tabs.length,0,"PUBLIC_TAB_REMAINS");
-  receipt.status="PASS_NATIVE_PUBLIC_READ";
+  receipt.status=taskOnly?"PASS_NATIVE_PUBLIC_TASK":"PASS_NATIVE_PUBLIC_READ";
+  if(taskOnly){receipt.publicRead.url=publicUrl;receipt.publicRead.textLength=r.content.length;resultText=r.content;}
  }
 
 }catch(e){receipt.status="FAIL";receipt.phase=phase;receipt.reason=String(e.message).replace(/(?:chrome-extension|https?):\/\/\S+/g,"[url]").replace(/[A-Z0-9]{4}-[A-Z0-9]{4}/g,"[redacted]").slice(0,180);process.exitCode=1;}
 finally{
+ cliForced=!!cli&&cli.exitCode===null&&cli.signalCode===null;
  receipt.cliProcessClosed=await end(cli,cliExit);
  if(client)try{receipt.mcpClosed=await client.close();}catch{receipt.mcpClosed=false;}
  if(context)try{await context.close();receipt.browserClosed=true;}catch{receipt.browserClosed=false;}else receipt.browserClosed=true;
  receipt.pairProcessClosed=await end(pair,pairExit);receipt.relayClosed=await end(relay,relayExit);
- if(receipt.cliProcessClosed&&receipt.browserClosed&&receipt.relayClosed&&receipt.pairProcessClosed&&receipt.mcpClosed!==false){fs.rmSync(state,{recursive:true,force:true});receipt.tempStateRemoved=!fs.existsSync(state);}
- if(!receipt.tempStateRemoved){receipt.status="FAIL_CLEANUP";process.exitCode=1;}
- fs.writeFileSync(path.join(root,"native-cli-receipt-"+id+".json"),JSON.stringify(receipt,null,2),{flag:"wx"});
- console.log(JSON.stringify(receipt));
+ if(!state)receipt.tempStateRemoved=true;
+ else if(!cliForced&&receipt.cliProcessClosed&&receipt.browserClosed&&receipt.relayClosed&&receipt.pairProcessClosed&&receipt.mcpClosed!==false){
+  try{fs.rmSync(state,{recursive:true,force:true});receipt.tempStateRemoved=!fs.existsSync(state);}catch{receipt.tempStateRemoved=false;}
+ }
+ if(claimed&&receipt.tempStateRemoved){
+  try{assert.equal(JSON.parse(fs.readFileSync(runLock,"utf8")).id,id);fs.unlinkSync(runLock);receipt.runLockCleared=true;}catch{receipt.runLockCleared=false;}
+ }
+ if(!receipt.tempStateRemoved||claimed&&receipt.runLockCleared!==true){receipt.status="FAIL_CLEANUP";process.exitCode=1;}
+ // No page content is persisted in the QA receipt. Return it only after
+ // the actual task and its disposable browser/relay cleanup succeeded.
+ if(claimed)fs.writeFileSync(path.join(root,"native-cli-receipt-"+id+".json"),JSON.stringify(receipt,null,2),{flag:"wx"});
+ console.log(JSON.stringify({...receipt,...(receipt.status==="PASS_NATIVE_PUBLIC_TASK"?{content:resultText}:{})}));
 }

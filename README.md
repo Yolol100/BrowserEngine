@@ -40,3 +40,13 @@ The harness now runs the actual published fixture CLI in a private temporary hom
 A ChatGPT task can use the same CLI and native tab lifecycle by passing `--task <absolute-json-path>` after the config argument. The task JSON has exactly `mode: "public-read"`, `url`, `title`, and `marker` (expected literal visible page text). It opens a new readOnly tab, proves document identity, reads bounded visible DOM text using a fixed expression, closes exactly that tab and releases the task lock. No raw JavaScript from the task is accepted. HTTPS navigation and an exact origin are required; the hostname syntax check and upstream top-level origin restriction are not a network sandbox or proof of DNS safety. Use only operator-approved public pages in a dedicated uncredentialed QA browser. No private or signed-in site access, general interactive tasks, automatic pairing, or daily Chrome release is provided by this mode.
 
 Optional native QA: append `--public-read-example` to the documented standalone harness command to read the official IANA Example Domains documentation in the same disposable browser. The read returns at most 12,000 characters, only after exact tab cleanup. The test does not change daily browser settings.
+
+### One-shot ChatGPT public read through the existing local executor
+
+The existing disposable-browser runner also supports one approved public-read task without running the synthetic regression workflow first. Pass an absolute local JSON file with the exact previously documented four-field task schema. The runner validates it before opening anything, refuses an existing pending task or overlapping isolated run, and uses the same pinned Browse native controller and official fixture entry point. It starts a fresh uncredentialed Chromium profile and local relay, pairs only that disposable extension, returns bounded verified page text after tab/group and process cleanup, and stores a content-free receipt. No automatic normal-profile access, persistent background service, API exposure or new browser motor. Task mode is intended only for specifically approved public pages, not arbitrary network destinations; the origin allowlist is not a network sandbox.
+
+```powershell
+node test/native-browser-qa.mjs --scope-confirmed <absolute-existing-playwright-core-path> --task <absolute-public-task-json-path>
+```
+
+The existing `--public-read-example` option and default synthetic QA remain available. If cleanup is uncertain, the outer lock/state is preserved and must be reconciled before another isolated run. No blind retry. Desktop Commander can invoke this one-shot command directly from an ordinary ChatGPT conversation on the authorized MSI. This is not a separately installed ChatGPT app or the user's ordinary Chrome profile.
