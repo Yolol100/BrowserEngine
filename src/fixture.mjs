@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import http from "node:http";
 import { createHash,randomBytes } from "node:crypto";
-import { runFixture,newSessionId,FIXTURE_TEXT } from "./controller.mjs";
+import { runFixture,newSessionId,taskSpec } from "./controller.mjs";
 import { connectBrowse } from "./mcp-stdio.mjs";
 const check=(ok,code)=>{if(!ok)throw Error(code);};
 const allowedEnv=new Set(["PATH","PATHEXT","SYSTEMROOT","WINDIR","COMSPEC","HOME","USERPROFILE","LOCALAPPDATA","APPDATA","TEMP","TMP","TMPDIR","LANG","USERNAME","USER","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_RUNTIME_DIR","PROGRAMFILES","PROGRAMFILES(X86)","PROGRAMDATA"]);
@@ -12,18 +12,21 @@ const id=newSessionId();
 try{
   check(process.argv.length===5&&process.argv[2]==="--scope-confirmed"&&process.argv[3]==="--config","EXPLICIT_LOCAL_SCOPE_REQUIRED");
   const config=JSON.parse(fs.readFileSync(process.argv[4],"utf8"));
-  check(Object.keys(config).sort().join(",")==="browseExecutable,browserId,sha256","INVALID_LOCAL_CONFIG");
+  check(Object.keys(config).sort().join(",")==="browseExecutable,browserId,buildId,sha256","INVALID_LOCAL_CONFIG");
   check(typeof config.browseExecutable==="string"&&path.isAbsolute(config.browseExecutable)&&/^browse(?:\.exe)?$/i.test(path.basename(config.browseExecutable))&&/^[a-f0-9]{64}$/i.test(config.sha256),"REVIEWED_BINARY_REQUIRED");
+  // Check the entire local descriptor before claiming a persistent task.
+  taskSpec({url:"http://127.0.0.1:12345/qa/"+id,title:"WA Browse QA "+id,browserId:config.browserId,sessionId:id,buildId:config.buildId});
   const executable=fs.realpathSync(config.browseExecutable);
   check(fs.statSync(executable).isFile()&&createHash("sha256").update(fs.readFileSync(executable)).digest("hex")===config.sha256.toLowerCase(),"BINARY_HASH_CHANGED");
   const root=path.join(os.homedir(),".webactueel-browserengine");
   fs.mkdirSync(root,{recursive:true,mode:0o700});
   check(fs.lstatSync(root).isDirectory()&&!fs.lstatSync(root).isSymbolicLink(),"PRIVATE_STATE_REQUIRED");
   pending=path.join(root,"pending.json");stopFile=path.join(root,"STOP");
-  const stop=()=>fs.existsSync(stopFile);
+  const stop=()=>fs.existsSync(stopFile)||(process.platform==="win32"&&!!process.env.LOCALAPPDATA&&fs.existsSync(path.join(process.env.LOCALAPPDATA,"BrowserControl","STOP")));
   check(!stop(),"STOP_ACTIVE");
-  fs.writeFileSync(pending,JSON.stringify({sessionId:id,phase:"preflight"}),{flag:"wx",mode:0o600});claimed=true;
+  fs.writeFileSync(pending,JSON.stringify({sessionId:id,phase:"preflight",dispatched:false}),{flag:"wx",mode:0o600});claimed=true;
   const record=value=>{
+    check(fs.lstatSync(pending).isFile()&&!fs.lstatSync(pending).isSymbolicLink()&&JSON.parse(fs.readFileSync(pending,"utf8")).sessionId===id,"PENDING_RECORD_CHANGED");
     const tmp=pending+"."+randomBytes(6).toString("hex")+".tmp";
     try{fs.writeFileSync(tmp,JSON.stringify(value),{flag:"wx",mode:0o600});fs.renameSync(tmp,pending);}
     finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
@@ -38,15 +41,18 @@ try{
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>allowedEnv.has(k.toUpperCase())));
   check(!stop(),"STOP_ACTIVE");
   client=await connectBrowse(executable,{env,stop});
-  output=await runFixture({call:client.call,spec:{url:"http://127.0.0.1:"+server.address().port+"/qa/"+id,title,browserId:config.browserId,sessionId:id},stop,record});
+  output=await runFixture({call:client.call,spec:{url:"http://127.0.0.1:"+server.address().port+"/qa/"+id,title,browserId:config.browserId,sessionId:id,buildId:config.buildId},stop,record});
 }catch(e){const message=String(e?.message||"ERROR");output={status:claimed?"PRESERVED_NO_REPLAY":"BLOCKED",reason:/^[A-Z0-9_:-]{1,100}$/.test(message)?message:"LOCAL_PREFLIGHT_OR_TRANSPORT_FAILED",sessionId:id};}
 finally{
   if(client)try{output.transportClosed=await client.close();}catch{output.transportClosed=false;}
   if(server)await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
   output.fixtureServerClosed=!server?.listening;
   finished=output.status==="PASS_FIXTURE"&&output.transportClosed===true&&output.fixtureServerClosed===true;
-  if(claimed&&finished){
-    try{const value=JSON.parse(fs.readFileSync(pending,"utf8"));check(value.sessionId===id&&value.phase==="complete","PENDING_RECORD_CHANGED");fs.unlinkSync(pending);}
+  // A proved pre-dispatch refusal is not an unfinished browser action. Keep
+  // the recovery record only for uncertainty or an actual dispatched task.
+  const refusedBeforeDispatch=output.status==="BLOCKED"&&output.dispatched===false&&output.transportClosed===true&&output.fixtureServerClosed===true;
+  if(claimed&&(finished||refusedBeforeDispatch)){
+    try{const value=JSON.parse(fs.readFileSync(pending,"utf8"));check(value.sessionId===id&&(finished?value.phase==="complete":value.dispatched===false),"PENDING_RECORD_CHANGED");fs.unlinkSync(pending);output.pendingCleared=true;}
     catch{finished=false;output.reason="PENDING_RECORD_NOT_CLEARED";}
   }
   if(!finished&&output.status==="PASS_FIXTURE")output.status="PRESERVED_NO_REPLAY";

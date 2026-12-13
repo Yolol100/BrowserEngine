@@ -1,17 +1,19 @@
 import { TaskLease } from "./lease.mjs";
 import { randomBytes } from "node:crypto";
-export const BROWSE_VERSION = "0.4.0";
+import { readFileSync } from "node:fs";
+export const BROWSE_VERSION = JSON.parse(readFileSync(new URL("../upstream.lock.json",import.meta.url),"utf8")).engine.version;
 export const FIXTURE_TEXT = "Webactueel synthetic QA";
-export const requiredTools = Object.freeze(["status","session_list","session_new","execute","session_delete"]);
+export const requiredTools = Object.freeze(["status","session_new","execute","session_delete"]);
 const lease = new TaskLease();
 const check = (ok, code) => { if (!ok) throw Error(code); };
 const one = (xs, code) => { check(Array.isArray(xs) && xs.length === 1, code); return xs[0]; };
-export function taskSpec({url,title,browserId,sessionId}) {
+export function taskSpec({url,title,browserId,sessionId,buildId}) {
   const u = new URL(url);
   check(u.protocol === "http:" && u.hostname === "127.0.0.1" && u.port && !u.username && !u.password && !u.search && !u.hash, "FIXTURE_ONLY");
   check(/^wa-[a-f0-9]{24}$/.test(sessionId) && u.pathname === "/qa/"+sessionId && title === "WA Browse QA "+sessionId, "FIXTURE_IDENTITY");
   check(typeof browserId === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(browserId), "BROWSER_ID_REQUIRED");
-  return Object.freeze({url:u.href,origin:u.origin,title,browserId,sessionId});
+  check(typeof buildId==="string" && /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,255}$/.test(buildId), "REVIEWED_BUILD_REQUIRED");
+  return Object.freeze({url:u.href,origin:u.origin,title,browserId,sessionId,buildId});
 }
 const proofCode = 'async () => page.evaluate(() => ({url:location.href,title:document.title,doc:performance.timeOrigin,marker:document.querySelector("#wa-marker")?.textContent,moves:Number(document.body.dataset.moves||0),clicks:Number(document.body.dataset.clicks||0),input:document.querySelector("#field")?.value,result:document.querySelector("#result")?.textContent,scroll:document.scrollingElement?.scrollTop}))';
 const checkProof = (p,s,doc) => {
@@ -56,23 +58,28 @@ export async function runFixture({call, spec, stop=()=>false, record=()=>{}}) {
     const status=async()=>{
       const r=await invoke("status");const v=r.version,b=r.status;
       check(v?.version===BROWSE_VERSION&&typeof v.instanceId==="string"&&v.instanceId.length>0&&!r.buildProblem,"REVIEWED_RELAY_REQUIRED");
+      check(v.buildId===s.buildId,"RELAY_BUILD_CHANGED");
+      check(r.autoUpdate?.effective==="off","PINNED_UPDATE_MODE_REQUIRED");
+      let endpoint;try{endpoint=new URL(r.endpoint);}catch{}
+      check(endpoint?.protocol==="http:"&&endpoint.hostname==="127.0.0.1"&&endpoint.port&&!endpoint.username&&!endpoint.password,"LOCAL_RELAY_REQUIRED");
       if(instance===undefined)instance=v.instanceId;
       check(v.instanceId===instance,"RELAY_RESTARTED");
-      check(b?.connected===true&&b.protocolCompatible!==false&&Array.isArray(b.targets)&&Array.isArray(b.browsers),"BROWSER_NOT_READY");
+      check(b?.connected===true&&b.protocolCompatible===true&&Array.isArray(b.targets)&&Array.isArray(b.browsers)&&Array.isArray(b.sessions),"BROWSER_NOT_READY");
       const connected=one(b.browsers.filter(x=>x.id===s.browserId),"EXACT_BROWSER_REQUIRED");
       check(connected.connected===true&&!connected.unresponsive,"BROWSER_NOT_READY");
       return b;
     };
-    const list=async()=>{const r=await invoke("session_list");check(Array.isArray(r.sessions),"SESSION_LIST_UNVERIFIED");return r.sessions;};
-    const ownSession=async()=>{
-      const x=one((await list()).filter(t=>t.id===s.sessionId),"SESSION_IDENTITY");
+    // The pinned /extension/status response contains both sessions and targets.
+    // Use the same fresh inventory for both proofs, not a second session_list RPC.
+    const ownSession=st=>{
+      const x=one(st.sessions.filter(t=>t.id===s.sessionId),"SESSION_IDENTITY");
       check(x.browser===s.browserId&&Array.isArray(x.allowedOrigins)&&x.allowedOrigins.length===1&&x.allowedOrigins[0]===s.origin&&!x.handoff&&!x.readOnly,"SESSION_SCOPE_CHANGED");
       return x;
     };
     const ownTarget=async()=>{
-      const session=await ownSession();
+      const st=await status(),session=ownSession(st);
       check(session.pageUrl===s.url,"SESSION_URL_CHANGED");
-      const t=one(targetsFor(await status(),s.sessionId),"SINGLE_OWNED_TARGET_REQUIRED");
+      const t=one(targetsFor(st,s.sessionId),"SINGLE_OWNED_TARGET_REQUIRED");
       check(t.type==="page"&&t.owner==="relay"&&typeof t.id==="string"&&Number.isSafeInteger(t.tabId)&&t.url===s.url&&t.title===s.title&&!t.crashed&&!t.protectedUi,"TARGET_OWNERSHIP_CHANGED");
       if(target)check(t.id===target.id&&t.tabId===target.tabId,"TARGET_REPLACED");
       else target={id:t.id,tabId:t.tabId};
@@ -80,12 +87,12 @@ export async function runFixture({call, spec, stop=()=>false, record=()=>{}}) {
     };
     try{
       const st=await status();check(!targetsFor(st,s.sessionId).length,"EXISTING_TARGET");
-      check(!(await list()).some(x=>x.id===s.sessionId),"EXISTING_SESSION");
+      check(!st.sessions.some(x=>x.id===s.sessionId),"EXISTING_SESSION");
       phase="session_new";dispatched=true;save();
       const created=(await invoke("session_new",{id:s.sessionId,browser:s.browserId,allowedOrigins:[s.origin],keepVisible:false})).session;
       check(created?.id===s.sessionId&&created.pageUrl===null,"NEW_SESSION_UNVERIFIED");
-      const fresh=await ownSession();
-      check(fresh.pageUrl===null&&!targetsFor(await status(),s.sessionId).length,"FRESH_SESSION_REQUIRED");
+      const freshStatus=await status(),fresh=ownSession(freshStatus);
+      check(fresh.pageUrl===null&&!targetsFor(freshStatus,s.sessionId).length,"FRESH_SESSION_REQUIRED");
       for(const action of actions){
         phase=action;save();
         if(action!=="navigate")await ownTarget();
@@ -102,8 +109,8 @@ export async function runFixture({call, spec, stop=()=>false, record=()=>{}}) {
       await ownTarget();guard();
       const closed=await invoke("session_delete",{id:s.sessionId});
       check(closed.id===s.sessionId&&closed.deleted===true&&!closed.stopped?.forced&&!closed.stopped?.execute&&!closed.stopped?.handoff,"CLOSE_UNCERTAIN");
-      check(!(await list()).some(x=>x.id===s.sessionId),"SESSION_STILL_PRESENT");
       const after=await status();
+      check(!after.sessions.some(x=>x.id===s.sessionId),"SESSION_STILL_PRESENT");
       check(!targetsFor(after,s.sessionId).length&&!after.targets.some(t=>t.id===target.id||t.tabId===target.tabId),"TARGET_STILL_REPORTED");
       receipt.cleanup="RELAY_SESSION_AND_TARGET_ABSENT";
       receipt.status="PASS_FIXTURE";phase="complete";save();
@@ -115,7 +122,7 @@ export async function runFixture({call, spec, stop=()=>false, record=()=>{}}) {
       receipt.phase=phase;
       try{save();}catch{}
     }
-    return receipt;
+    return {...receipt,dispatched};
   });
 }
 export const newSessionId=()=> "wa-"+randomBytes(12).toString("hex");

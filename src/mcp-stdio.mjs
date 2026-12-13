@@ -1,45 +1,82 @@
 import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
 import { isAbsolute } from "node:path";
+import { readFileSync } from "node:fs";
 import { BROWSE_VERSION, requiredTools } from "./controller.mjs";
 const check=(ok,code)=>{if(!ok)throw Error(code);};
-// Only an operator-selected absolute, hash-verified executable is passed by fixture.mjs.
-// No shell, arbitrary command, secrets forwarding, or automatic reconnect.
-export async function connectBrowse(executable, {env={},stop=()=>false,requestTimeout=30000,spawnProcess=spawn}={}){
+const VERSION=JSON.parse(readFileSync(new URL("../package.json",import.meta.url),"utf8")).version;
+const MAX_FRAME=4*1024*1024;
+// A single, bounded local stdio connection. Unknown effects permanently poison this client.
+export async function connectBrowse(executable,{env={},stop=()=>false,requestTimeout=30000,spawnProcess=spawn}={}){
   check(isAbsolute(executable)&&!stop(),"LOCAL_EXECUTABLE_REQUIRED");
   const child=spawnProcess(executable,["mcp"],{shell:false,windowsHide:true,stdio:["pipe","pipe","pipe"],env});
-  child.stderr.resume();child.stdin.on("error",()=>{});
-  const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
-  let id=0,ended=false,closing=false,exitCode=null;
+  let id=0,ended=false,exitCode=null,fault,closing,parts=[],bytes=0;
   const pending=new Map();
-  const failAll=()=>{for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error("TRANSPORT_LOST"));}pending.clear();};
-  child.on("error",()=>{ended=true;failAll();});
-  const exited=new Promise(resolve=>child.once("close",(code)=>{ended=true;exitCode=code;failAll();resolve(code);}));
-  lines.on("line",line=>{
-    if(line.length>4*1024*1024){failAll();return;}
-    let m;try{m=JSON.parse(line)}catch{return;}
-    const p=pending.get(m.id);if(!p)return;
+  function fail(reason){
+    fault??=reason;parts=[];bytes=0;
+    for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error(reason));}
+    pending.clear();
+  }
+  child.stderr.resume();
+  child.stdin.on("error",()=>{if(!closing)fail("TRANSPORT_LOST");});
+  child.on("error",()=>fail("TRANSPORT_LOST"));
+  const exited=new Promise(resolve=>child.once("close",code=>{ended=true;exitCode=code;if(pending.size)fail("TRANSPORT_LOST");resolve(true);}));
+  function frame(buf){
+    let m;try{m=JSON.parse(buf.toString("utf8"));}catch{fail("INVALID_JSONRPC_FRAME");return;}
+    if(!m||typeof m!=="object"||Array.isArray(m)||m.jsonrpc!=="2.0"){fail("INVALID_JSONRPC_FRAME");return;}
+    if(typeof m.method==="string"){
+      if(Object.hasOwn(m,"result")||Object.hasOwn(m,"error")){fail("INVALID_JSONRPC_FRAME");return;}
+      if(Object.hasOwn(m,"id")){
+        // No server-initiated data access. Only protocol ping is supported.
+        const response=m.method==="ping"?{result:{}}:{error:{code:-32601,message:"Method not supported"}};
+        child.stdin.write(JSON.stringify({jsonrpc:"2.0",id:m.id,...response})+"\n");
+      }
+      return;
+    }
+    const p=pending.get(m.id),hasError=Object.hasOwn(m,"error"),hasResult=Object.hasOwn(m,"result");
+    if(!p||hasError===hasResult){fail("INVALID_JSONRPC_RESPONSE");return;}
     pending.delete(m.id);clearTimeout(p.timer);
-    if(m.error)p.reject(Error("RPC_REJECTED"));else p.resolve(m.result);
+    if(hasError){fail("RPC_REJECTED");p.reject(Error("RPC_REJECTED"));}
+    else p.resolve(m.result);
+  }
+  child.stdout.on("data",chunk=>{
+    if(fault||ended)return;
+    let start=0;
+    while(start<chunk.length&&!fault){
+      const end=chunk.indexOf(10,start),limit=end===-1?chunk.length:end;
+      const part=chunk.subarray(start,limit);bytes+=part.length;
+      if(bytes>MAX_FRAME){fail("JSONRPC_FRAME_TOO_LARGE");return;}
+      if(part.length)parts.push(part);
+      if(end===-1)return;
+      const buf=Buffer.concat(parts,bytes);parts=[];bytes=0;frame(buf);start=end+1;
+    }
   });
   function request(method,params){
+    check(!fault,"TRANSPORT_POISONED");
     check(!ended&&!closing&&!stop(),"STOP_OR_TRANSPORT_CLOSED");
+    check(pending.size===0,"MCP_REQUEST_BUSY");
     const key=++id;
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{pending.delete(key);reject(Error("RPC_OUTCOME_UNCERTAIN"));},requestTimeout);
+      const timer=setTimeout(()=>fail("RPC_OUTCOME_UNCERTAIN"),requestTimeout);
       pending.set(key,{resolve,reject,timer});
-      child.stdin.write(JSON.stringify({jsonrpc:"2.0",id:key,method,params})+"\n",err=>{if(err&&pending.delete(key)){clearTimeout(timer);reject(Error("TRANSPORT_LOST"));}});
+      child.stdin.write(JSON.stringify({jsonrpc:"2.0",id:key,method,params})+"\n",err=>{if(err)fail("TRANSPORT_LOST");});
     });
   }
-  async function close(){
-    if(!closing){closing=true;child.stdin.end();}
-    let timer;
-    const code=await Promise.race([exited,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),35000);})]);clearTimeout(timer);
-    if(!ended){child.kill();await Promise.race([exited,new Promise(resolve=>setTimeout(resolve,3000))]);}
-    lines.close();return ended&&exitCode===0&&code===0;
+  async function waitExit(ms){
+    let timer;try{return await Promise.race([exited,new Promise(resolve=>{timer=setTimeout(()=>resolve(false),ms);})]);}
+    finally{clearTimeout(timer);}
+  }
+  function close(){
+    if(closing)return closing;
+    closing=(async()=>{
+      child.stdin.end();
+      const graceful=await waitExit(35000);
+      if(!graceful&&!ended){child.kill();await waitExit(3000);}
+      return graceful&&ended&&exitCode===0;
+    })();
+    return closing;
   }
   try{
-    const info=await request("initialize",{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"Webactueel BrowserEngine",version:"0.2.0"}});
+    const info=await request("initialize",{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"Webactueel BrowserEngine",version:VERSION}});
     check(info?.serverInfo?.name==="browse"&&info.serverInfo.version===BROWSE_VERSION&&info.protocolVersion==="2025-06-18","BROWSE_VERSION_REVIEW_REQUIRED");
     child.stdin.write(JSON.stringify({jsonrpc:"2.0",method:"notifications/initialized"})+"\n");
     const listed=await request("tools/list",{});check(Array.isArray(listed?.tools),"MCP_TOOL_LIST_REQUIRED");
@@ -49,7 +86,9 @@ export async function connectBrowse(executable, {env={},stop=()=>false,requestTi
     const call=async(name,args={})=>{
       check(requiredTools.includes(name),"TOOL_NOT_ALLOWED");
       const r=await request("tools/call",{name,arguments:args});
-      check(r?.isError!==true&&r?.structuredContent&&typeof r.structuredContent==="object","MCP_EFFECT_UNVERIFIED");
+      if(r?.isError===true||!r?.structuredContent||typeof r.structuredContent!=="object"||Array.isArray(r.structuredContent)){
+        fail("MCP_EFFECT_UNVERIFIED");throw Error("MCP_EFFECT_UNVERIFIED");
+      }
       return r.structuredContent;
     };
     return {call,close};

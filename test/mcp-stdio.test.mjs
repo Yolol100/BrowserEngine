@@ -9,7 +9,7 @@ import { connectBrowse } from "../src/mcp-stdio.mjs";
 const mock=String.raw`const readline=require("node:readline");
 const fs=require("node:fs");
 const mode=process.env.WA_TEST_MODE;
-const schema=Object.fromEntries(["status","session_list","session_new","execute","session_delete"].map(name=>[name,{name,inputSchema:{properties:Object.fromEntries((name==="session_new"?["id","browser","allowedOrigins"]:name==="execute"?["session","code","timeoutMs"]:name==="session_delete"?["id"]:[]).map(k=>[k,{}]))}}]));
+const schema=Object.fromEntries(["status","session_new","execute","session_delete"].map(name=>[name,{name,inputSchema:{properties:Object.fromEntries((name==="session_new"?["id","browser","allowedOrigins"]:name==="execute"?["session","code","timeoutMs"]:name==="session_delete"?["id"]:[]).map(k=>[k,{}]))}}]));
 const reply=(id,result)=>console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
 readline.createInterface({input:process.stdin}).on("line",line=>{
   const m=JSON.parse(line);
@@ -18,6 +18,9 @@ readline.createInterface({input:process.stdin}).on("line",line=>{
   if(m.method==="tools/call"){
     fs.appendFileSync(process.env.WA_TEST_LOG,m.params.name+"\n");
     if(mode==="timeout")return;
+    if(mode==="bad-frame"){process.stdout.write("not json\n");return;}
+    if(mode==="oversize"){process.stdout.write("x".repeat(4*1024*1024+1));return;}
+    if(mode==="wrong-id")return reply(m.id+1,{structuredContent:{ok:true}});
     if(mode==="denied")return reply(m.id,{isError:true,content:[{type:"text",text:"private data should not be echoed"}]});
     if(mode==="unstructured")return reply(m.id,{content:[{type:"text",text:"not proof"}]});
     reply(m.id,{structuredContent:{ok:true,name:m.params.name}});
@@ -43,5 +46,7 @@ test("MCP handshake, schema, structured reply, graceful transport close",async()
 test("wrong runtime version is refused",async()=>fixture("wrong-version",async(open,calls)=>{await assert.rejects(open(),/BROWSE_VERSION_REVIEW_REQUIRED/);assert.deepEqual(calls(),[]);}));
 test("missing MCP capability is refused",async()=>fixture("missing-tool",async(open,calls)=>{await assert.rejects(open(),/MCP_CONTRACT_CHANGED/);assert.deepEqual(calls(),[]);}));
 test("unstructured or error replies do not become effects",async()=>{for(const mode of ["unstructured","denied"])await fixture(mode,async(open,calls)=>{const c=await open();await assert.rejects(c.call("execute",{}),/MCP_EFFECT_UNVERIFIED/);assert.deepEqual(calls(),["execute"]);});});
-test("uncertain timeout is not automatically replayed",async()=>fixture("timeout",async(open,calls)=>{const c=await open();await assert.rejects(c.call("execute",{}),/RPC_OUTCOME_UNCERTAIN/);assert.deepEqual(calls(),["execute"]);}));
+test("uncertain timeout is not automatically replayed",async()=>fixture("timeout",async(open,calls)=>{const c=await open();await assert.rejects(c.call("execute",{}),/RPC_OUTCOME_UNCERTAIN/);await assert.rejects(c.call("status"),/TRANSPORT_POISONED/);assert.deepEqual(calls(),["execute"]);}));
 test("STOP refuses dispatch",async()=>fixture("normal",async(open,calls)=>{let stopped=false;const c=await open({stop:()=>stopped});stopped=true;await assert.rejects(c.call("status"),/STOP_OR_TRANSPORT_CLOSED/);assert.deepEqual(calls(),[]);}));
+
+for(const [mode,reason] of [["bad-frame","INVALID_JSONRPC_FRAME"],["oversize","JSONRPC_FRAME_TOO_LARGE"],["wrong-id","INVALID_JSONRPC_RESPONSE"]])test("poison transport on "+mode,async()=>fixture(mode,async(open,calls)=>{const c=await open();await assert.rejects(c.call("execute",{}),new RegExp(reason));await assert.rejects(c.call("status"),/TRANSPORT_POISONED/);assert.deepEqual(calls(),["execute"]);}));
