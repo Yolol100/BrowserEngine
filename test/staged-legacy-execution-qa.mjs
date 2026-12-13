@@ -27,7 +27,7 @@ function ready(){
  assert.equal(hash(),pin,"ACTIVE_LAUNCHER_CHANGED");
 }
 function run(plan){
- const x=spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-File",script,"-TaskFile",task,"-ScopeConfirmed","-IsolatedQa",...(plan?["-PlanOnly"]:[])],{encoding:"utf8",windowsHide:true,maxBuffer:2000000});
+ const x=plan?spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-File",script,"-TaskFile",task,"-ScopeConfirmed","-IsolatedQa","-PlanOnly"],{encoding:"utf8",windowsHide:true,maxBuffer:2000000}):spawnSync(process.execPath,[path.join(root,"src","browser-task.mjs"),"--scope-confirmed","--legacy-fixture-task",task],{encoding:"utf8",windowsHide:true,maxBuffer:2000000});
  assert(!x.error,"LEGACY_PROCESS_FAILED");
  const marks=x.stdout.split(/\r?\n/).filter(l=>l.startsWith("ROUTER_EVIDENCE "));assert.equal(marks.length,1,"LEGACY_RECEIPT_REQUIRED");
  const file=path.resolve(marks[0].slice(16)),dir=path.dirname(file);
@@ -56,8 +56,8 @@ try{
  ready();result.dispatched=true;
  const r=run(false);result.legacyStatus=r.v.status;result.exitCode=r.code;result.legacyDispatch=r.v.dispatchAttempted;result.fixtureProfileRemoved=verifyFixture(r.v);
  const after=inventory();await idle(500);const final=inventory();result.physical=compare(before,after);result.finalStable=compare(after,final).existingTabsPreserved;
- result.leaseReleased=readSharedLease(state)===null;result.activeLauncherUnchanged=hash()===pin;
- assert(r.code===0&&r.v.status==="PASS"&&r.v.route==="playwright-local-form-qa"&&r.v.dispatchAttempted===true&&result.fixtureProfileRemoved&&result.leaseReleased&&result.activeLauncherUnchanged,"LEGACY_FIXTURE_UNVERIFIED");
+ result.leaseReleased=readSharedLease(state)===null;result.activeLauncherUnchanged=hash()===pin;result.entrypoint="browser-task.mjs --legacy-fixture-task";result.entryTemporaryFilesRemoved=!fs.readdirSync(path.join(root,".runtime")).some(x=>x.startsWith("legacy-entry-fixture-"));
+ assert(r.code===0&&r.v.status==="PASS"&&r.v.route==="playwright-local-form-qa"&&r.v.dispatchAttempted===true&&result.fixtureProfileRemoved&&result.leaseReleased&&result.activeLauncherUnchanged&&result.entryTemporaryFilesRemoved,"LEGACY_FIXTURE_UNVERIFIED");
  assert(result.physical.existingTabsPreserved&&result.physical.groupRemoved&&result.finalStable,"PHYSICAL_BASELINE_CHANGED");
  result.status="PASS_STAGED_LEGACY_FIXTURE_EXECUTION";
 }catch(e){result.status=result.dispatched?"NOT_ACCEPTED":"BLOCKED";result.reason=/^[A-Z0-9_:-]{1,100}$/.test(e.message)?e.message:"LEGACY_FIXTURE_QA_FAILED";process.exitCode=2}

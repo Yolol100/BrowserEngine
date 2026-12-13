@@ -154,3 +154,10 @@ This proves staged gate execution compatibility for the existing explicit isolat
 The controller now requires valid nonnegative trusted-event counters, exact one-step pointer-down/up/raw-click and button activation witnesses for a fixture click, unchanged input on click, unchanged result/button activation during fill, and unchanged form/physical-click witnesses during hover, scroll settling and pause. Only an already-verified fixture fill or scroll can trigger bounded read-only settling and image recapture for late wheel events. No input replay is permitted. Public-page text remains data; a fixed public-read plan does not interpret page text as additional tool instructions.
 
 Run `node --test test/*.test.mjs` (84 tests at this revision). The native isolated live-presence and ordinary Chrome live-fixture harnesses both passed. See VALIDATION.md for sources, reproduced failures and real test evidence. This is not a full browser-agent benchmark, unrestricted network/security acceptance or human handoff acceptance.
+
+
+## Unified candidate: explicit isolated Playwright fixture
+
+The candidate `src/browser-task.mjs` now also supports `--scope-confirmed --legacy-fixture-task <absolute-task-json>`. This route admits only the exact previously proven Playwright synthetic local-form fixture: schema 1, local-form-qa, independent, local-test, provider playwright, existingProfile false, descriptor suite synthetic-form. It sends a canonical fixed task to the staged shared PowerShell gate, without granting general legacy execution rights. All other legacy routes remain plan-only at this entrypoint. Browse remains the candidate default for its supported task contracts. No automatic fallback or retry.
+
+The real regression harness `node test/staged-legacy-execution-qa.mjs --scope-confirmed` exercises this unified entrypoint for actual fixture execution. The existing active R9 launcher has not been replaced. This is a development-only integration, not the ChatGPT live-card connection or human handoff acceptance.
