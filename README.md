@@ -136,3 +136,14 @@ node test/daily-interactive-qa.mjs --scope-confirmed --live
 ```
 
 This passes ordinary-profile synthetic live frames; it is still an action-boundary loopback preview, not a continuous FPS stream or a ChatGPT card integration. The physical human Continue test and authorized migration/execution of the active router remain outstanding. No active launcher or access scope change.
+
+
+## Staged legacy execution acceptance
+
+The shared legacy gate has now passed an actual isolated Playwright local-form QA execution, preserving the ordinary Chrome window, tab runtime IDs, selected tab and group baseline, with the original active launcher unchanged. Run only the fixed synthetic fixture:
+
+```powershell
+node test/staged-legacy-execution-qa.mjs --scope-confirmed
+```
+
+This proves staged gate execution compatibility for the existing explicit isolated Playwright fixture route; it does not activate or migrate the active router and does not establish compatibility for all old route schemas. The old R9 normal-profile public-content route leaves a task tab open and returns verified accessibility items; the new Browse public read closes its owned tab and returns bounded page text. Do not silently substitute one contract for the other. The authorized NovaCloud MSI session and an exposed compatible dispatch action are still required for live migration. The separate CloudComputer browser card cannot be assumed to attach to the MSI viewer. Real human Continue remains untested.
