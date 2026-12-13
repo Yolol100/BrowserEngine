@@ -1,13 +1,13 @@
 {
-  "name": "browserengine-codespaces-canary",
-  "version": "0.1.1",
+  "name": "webactueel-browserengine",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22 <25" },
-  "scripts": {
-    "test": "node --test test.mjs",
-    "install:browser": "playwright install --with-deps chromium --only-shell",
-    "canary": "node canary.mjs"
+  "engines": {
+    "node": ">=22"
   },
-  "dependencies": { "playwright": "1.65.1" }
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "fixture": "node src/fixture.mjs"
+  }
 }

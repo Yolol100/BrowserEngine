@@ -1,0 +1,3 @@
+[submodule "vendor/browse"]
+	path = vendor/browse
+	url = https://github.com/anomalyco/browse.git

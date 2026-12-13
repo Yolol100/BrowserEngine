@@ -1,0 +1,24 @@
+{
+  "engine": {
+    "repository": "https://github.com/anomalyco/browse",
+    "commit": "5f5735d8af47f27aa7b5a32d40840c659ce8c0d1",
+    "version": "0.4.0",
+    "path": "vendor/browse",
+    "license": "MIT"
+  },
+  "references": [
+    {
+      "repository": "https://github.com/jackwener/BrowserMCP",
+      "commit": "c167ea08ad7c51cd8fbeb39fba10dc70e1efbcde",
+      "license": "Apache-2.0",
+      "use": "lifecycle design reference, no second runtime or copied code"
+    },
+    {
+      "repository": "https://github.com/code-x-coffee/universal-browser-bridge",
+      "commit": "c8fa97a186a2d7ba6ca9dfc9e273f7254091816d",
+      "license": "MIT",
+      "use": "adapted tab-lease concept and implementation in src/lease.mjs"
+    }
+  ],
+  "previousBrowserEngine": "accd20404ab9e7af891f65517605b78291ad94b1"
+}

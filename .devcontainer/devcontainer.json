@@ -1,7 +1,0 @@
-{
-  "name": "BrowserEngine development canary",
-  "image": "mcr.microsoft.com/devcontainers/javascript-node:22-bookworm",
-  "remoteUser": "node",
-  "forwardPorts": [],
-  "otherPortsAttributes": { "onAutoForward": "ignore" }
-}
