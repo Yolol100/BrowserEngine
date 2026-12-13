@@ -10,7 +10,7 @@ export async function connectBrowse(executable,{env={},stop=()=>false,requestTim
   check(isAbsolute(executable)&&!stop(),"LOCAL_EXECUTABLE_REQUIRED");
   let child;
   try{
-    child=spawnProcess(executable,["mcp"],{shell:false,windowsHide:true,stdio:["pipe","pipe","pipe"],env});
+    child=spawnProcess(executable,["mcp","--tools","plain"],{shell:false,windowsHide:true,stdio:["pipe","pipe","pipe"],env});
   }catch(cause){
     // Windows may throw UNKNOWN synchronously from native spawn for an
     // invalid .exe (no child handle or protocol initialization is created).
@@ -93,10 +93,11 @@ export async function connectBrowse(executable,{env={},stop=()=>false,requestTim
     const listed=await request("tools/list",{});check(Array.isArray(listed?.tools),"MCP_TOOL_LIST_REQUIRED");
     const schema=new Map(listed.tools.map(t=>[t.name,t.inputSchema?.properties||{}]));
     check(requiredTools.every(t=>schema.has(t)),"MCP_CONTRACT_CHANGED");
-    check(["id","browser","allowedOrigins"].every(k=>Object.hasOwn(schema.get("session_new"),k))&&["session","code","timeoutMs"].every(k=>Object.hasOwn(schema.get("execute"),k))&&Object.hasOwn(schema.get("session_delete"),"id"),"MCP_SCHEMA_CHANGED");
+    check(["action","id","group","browser","allowedOrigins","keepOpen","tab"].every(k=>Object.hasOwn(schema.get("tabs"),k))&&["snapshot","hover","fill","click","scroll","eval"].every(k=>Object.hasOwn(schema.get(k),"tab"))&&Object.hasOwn(schema.get("eval"),"expression"),"MCP_SCHEMA_CHANGED");
     const call=async(name,args={})=>{
       check(requiredTools.includes(name),"TOOL_NOT_ALLOWED");
       const r=await request("tools/call",{name,arguments:args});
+      if(name==="snapshot"&&r?.isError!==true&&Array.isArray(r?.content)&&r.content.length===1&&r.content[0].type==="text"&&typeof r.content[0].text==="string"&&r.content[0].text.length<=1000000)return {text:r.content[0].text};
       if(r?.isError===true||!r?.structuredContent||typeof r.structuredContent!=="object"||Array.isArray(r.structuredContent)){
         fail("MCP_EFFECT_UNVERIFIED");throw Error("MCP_EFFECT_UNVERIFIED");
       }

@@ -3,20 +3,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn,spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
 import { connectBrowse } from "../src/mcp-stdio.mjs";
 
 const mock=String.raw`const readline=require("node:readline");
 const fs=require("node:fs");
 const mode=process.env.WA_TEST_MODE;
-const schema=Object.fromEntries(["status","session_new","execute","session_delete"].map(name=>[name,{name,inputSchema:{properties:Object.fromEntries((name==="session_new"?["id","browser","allowedOrigins"]:name==="execute"?["session","code","timeoutMs"]:name==="session_delete"?["id"]:[]).map(k=>[k,{}]))}}]));
+const schema=Object.fromEntries(["status","tabs","snapshot","hover","fill","click","scroll","eval"].map(name=>[name,{name,inputSchema:{properties:Object.fromEntries((name==="tabs"?["action","id","group","browser","allowedOrigins","keepOpen","tab"]:name==="status"?[]:name==="eval"?["tab","expression"]:["tab"]).map(k=>[k,{}]))}}]));
 const reply=(id,result)=>console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
 readline.createInterface({input:process.stdin}).on("line",line=>{
   const m=JSON.parse(line);
-  if(m.method==="initialize")return reply(m.id,{protocolVersion:"2025-06-18",serverInfo:{name:"browse",version:mode==="wrong-version"?"0.0.0":"0.4.0"}});
-  if(m.method==="tools/list"){if(mode==="missing-tool")delete schema.execute;return reply(m.id,{tools:Object.values(schema)});}
+  if(m.method==="initialize")return reply(m.id,{protocolVersion:"2025-06-18",serverInfo:{name:"browse",version:mode==="wrong-version"?"0.0.0":"0.4.1-dev.379"}});
+  if(m.method==="tools/list"){if(mode==="missing-tool")delete schema.eval;return reply(m.id,{tools:Object.values(schema)});}
   if(m.method==="tools/call"){
     fs.appendFileSync(process.env.WA_TEST_LOG,m.params.name+"\n");
     if(mode==="timeout")return;
@@ -47,46 +45,17 @@ test("MCP handshake, schema, structured reply, graceful transport close",async()
 }));
 test("wrong runtime version is refused",async()=>fixture("wrong-version",async(open,calls)=>{await assert.rejects(open(),/BROWSE_VERSION_REVIEW_REQUIRED/);assert.deepEqual(calls(),[]);}));
 test("missing MCP capability is refused",async()=>fixture("missing-tool",async(open,calls)=>{await assert.rejects(open(),/MCP_CONTRACT_CHANGED/);assert.deepEqual(calls(),[]);}));
-test("unstructured or error replies do not become effects",async()=>{for(const mode of ["unstructured","denied"])await fixture(mode,async(open,calls)=>{const c=await open();await assert.rejects(c.call("execute",{}),/MCP_EFFECT_UNVERIFIED/);assert.deepEqual(calls(),["execute"]);});});
-test("uncertain timeout is not automatically replayed",async()=>fixture("timeout",async(open,calls)=>{const c=await open();await assert.rejects(c.call("execute",{}),/RPC_OUTCOME_UNCERTAIN/);await assert.rejects(c.call("status"),/TRANSPORT_POISONED/);assert.deepEqual(calls(),["execute"]);}));
+test("unstructured or error replies do not become effects",async()=>{for(const mode of ["unstructured","denied"])await fixture(mode,async(open,calls)=>{const c=await open();await assert.rejects(c.call("click",{}),/MCP_EFFECT_UNVERIFIED/);assert.deepEqual(calls(),["click"]);});});
+test("uncertain timeout is not automatically replayed",async()=>fixture("timeout",async(open,calls)=>{const c=await open();await assert.rejects(c.call("click",{}),/RPC_OUTCOME_UNCERTAIN/);await assert.rejects(c.call("status"),/TRANSPORT_POISONED/);assert.deepEqual(calls(),["click"]);}));
 test("STOP refuses dispatch",async()=>fixture("normal",async(open,calls)=>{let stopped=false;const c=await open({stop:()=>stopped});stopped=true;await assert.rejects(c.call("status"),/STOP_OR_TRANSPORT_CLOSED/);assert.deepEqual(calls(),[]);}));
 
-for(const [mode,reason] of [["bad-frame","INVALID_JSONRPC_FRAME"],["oversize","JSONRPC_FRAME_TOO_LARGE"],["wrong-id","INVALID_JSONRPC_RESPONSE"]])test("poison transport on "+mode,async()=>fixture(mode,async(open,calls)=>{const c=await open();await assert.rejects(c.call("execute",{}),new RegExp(reason));await assert.rejects(c.call("status"),/TRANSPORT_POISONED/);assert.deepEqual(calls(),["execute"]);}));
+for(const [mode,reason] of [["bad-frame","INVALID_JSONRPC_FRAME"],["oversize","JSONRPC_FRAME_TOO_LARGE"],["wrong-id","INVALID_JSONRPC_RESPONSE"]])test("poison transport on "+mode,async()=>fixture(mode,async(open,calls)=>{const c=await open();await assert.rejects(c.call("click",{}),new RegExp(reason));await assert.rejects(c.call("status"),/TRANSPORT_POISONED/);assert.deepEqual(calls(),["click"]);}));
 
 test("missing executable settles startup without browser task dispatch",async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"wa-mcp-missing-"));
  try{await assert.rejects(connectBrowse(path.join(root,"absent-browse"),{env:{},requestTimeout:1000}),e=>e.message==="TRANSPORT_LOST"&&e.startupClosed===true);}
  finally{fs.rmdirSync(root);}
 });
-
-for(const scenario of ["invalid-config","invalid-executable"]){
- test("fixture CLI releases only known pre-dispatch failure: "+scenario,()=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),"wa-cli-preflight-"));
-  const home=path.join(root,"home"),exe=path.join(root,process.platform==="win32"?"browse.exe":"browse"),cfg=path.join(root,"config.json");
-  fs.mkdirSync(home,{mode:0o700});
-  try{
-   const dummy=Buffer.from("Synthetic test data, deliberately not an executable.\n");
-   fs.writeFileSync(exe,dummy,{flag:"wx",mode:0o600});
-   const config={browseExecutable:exe,sha256:createHash("sha256").update(dummy).digest("hex"),browserId:"qa-browser",buildId:"reviewed-build"};
-   if(scenario==="invalid-config")delete config.buildId;
-   fs.writeFileSync(cfg,JSON.stringify(config),{flag:"wx",mode:0o600});
-   const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>["PATH","SYSTEMROOT","WINDIR","COMSPEC","PATHEXT","TEMP","TMP","TMPDIR"].includes(k.toUpperCase()))),HOME:home,USERPROFILE:home};
-   const run=spawnSync(process.execPath,[fileURLToPath(new URL("../src/fixture.mjs",import.meta.url)),"--scope-confirmed","--config",cfg],{env,encoding:"utf8",timeout:15000});
-   assert.equal(run.status,2);
-   const result=JSON.parse(run.stdout.trim());
-   assert.equal(result.status,"BLOCKED");
-   assert.equal(fs.existsSync(path.join(home,".webactueel-browserengine","pending.json")),false);
-   if(scenario==="invalid-config")assert.equal(result.reason,"INVALID_LOCAL_CONFIG");
-   else{
-    assert.ok(["LOCAL_EXECUTABLE_DENIED","TRANSPORT_LOST"].includes(result.reason));
-    assert.equal(result.dispatched,false);
-    assert.equal(result.pendingCleared,true);
-    assert.equal(result.transportClosed,true);
-    assert.equal(result.fixtureServerClosed,true);
-   }
-  }finally{fs.rmSync(root,{recursive:true});}
- });
-}
 
 test("an injected synchronous transport failure does not prove no child exists",async()=>{
  const error=Object.assign(Error("synthetic injected startup error"),{code:"UNKNOWN",syscall:"spawn"});

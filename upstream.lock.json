@@ -4,7 +4,21 @@
     "commit": "5f5735d8af47f27aa7b5a32d40840c659ce8c0d1",
     "version": "0.4.0",
     "path": "vendor/browse",
-    "license": "MIT"
+    "license": "MIT",
+    "runtime": "rust",
+    "runtimeVersion": "0.4.1-dev.379",
+    "buildId": "2026-12-13T20:05:48.000Z",
+    "releaseRun": 49157355050,
+    "windowsArtifact": {
+      "id": 16694543474,
+      "archiveSha256": "d069e80ce824edc1fa76058a6ea698b3750a4c0bc5505fcfa15c8599cc30b31e",
+      "exeSha256": "bf5ec6814f72aa8ef76eecf7f14c771e555ef541d4f6608678d9dfed81a8f4c1"
+    },
+    "extensionArtifact": {
+      "id": 16694403171,
+      "archiveSha256": "2a010524553febcfe629725b458acd28755bde43ccbd95ee7d204fbf434cee35",
+      "zipSha256": "86cea2a27c282636b5406ba16ce968cce3b1630a8a1de34f28b7a921dc64981a"
+    }
   },
   "references": [
     {
