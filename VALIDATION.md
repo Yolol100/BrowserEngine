@@ -1,19 +1,30 @@
-# Migration validation — 2026-12-14
+# BrowserEngine 0.2.1 — consolidation validation
 
-Status: **OFFLINE_PASS; LIVE_ACCEPTANCE_NOT_RUN; NOT_RELEASED**.
+Status (2026-12-14): **OFFLINE_PASS; LIVE_ACCEPTANCE_NOT_RUN; NOT_RELEASED**.
 
-Tested source commit: `c44d0f0202bf76f32109cff506f7fa2f80277935`. The tested source files were fetched from the exact GitHub commit and verified against their Git blob hashes in a newly created isolated Linux development workspace. Node.js v24.24.0. The test command was `npm test`; syntax checks for the fixture and MCP transport also passed.
+Tested source commit: `b662fe61c50b2268e172d28d833441d59f802d3b`. Node.js v24.24.0 in an isolated Linux workspace. Source files transferred from the exact GitHub revision with verified Git blob hashes. Final command: `npm test`, exit 0, **32 passed, 0 failed, 0 skipped**. Syntax checks of the runtime entry point and transport also passed.
 
-| Scope | Result |
-| --- | --- |
-| Controller, document identity, ownership, ordered actions, STOP, no replay, exact-session cleanup and exclusive lease | 16/16 offline tests PASS |
-| Actual stdio exchange with a disposable simulated MCP server; handshake, schema, version, structured reply, timeout, STOP and transport close | 6/6 offline tests PASS |
-| Browse source pin | Git submodule at `5f5735d8af47f27aa7b5a32d40840c659ce8c0d1`, confirmed in repository tree |
-| Actual Browse runtime, extension pairing and Chrome interaction | NOT_RUN; no Browse executable in isolated test workspace; Windows device offline through the authorized maintenance connection |
-| Real user-tab preservation and physical group/tab removal | NOT_RUN; relay absence is not proof of physical browser cleanup |
-| Local legacy software inventory/archive | NOT_RUN; Windows device unavailable |
-| Production activation or default-branch replacement | NOT_RUN; preserve existing routes until live acceptance |
+| Verification | Result |
+|---|---|
+| Controller: identity, ownership, ordered action/readback, exact-session cleanup, STOP, exclusive lease, build/update/endpoint/protocol preflight | 20/20 PASS, simulated provider |
+| MCP transport: real child-process stdio with disposable mock, handshake, schema, version, malformed/oversized/mismatched frames, timeout poisoning, STOP and settled missing executable | 10/10 PASS |
+| Actual CLI preflight: invalid local config and non-executable local fixture, no browser dispatch and no retained pending lock | 2/2 PASS |
+| Duplicate status calls | 43 to 26 total MCP calls for the same seven-action simulated workflow, verified by the regression test (39.5% fewer calls; not a live latency benchmark) |
+| Browse pin | Git submodule `5f5735d8af47f27aa7b5a32d40840c659ce8c0d1`; one browser motor, no other installed browser bridge |
+| Actual Browse binary/build, Chrome pairing and runtime interaction | NOT_RUN |
+| Physical tab/group removal, personal-tab preservation, actual Windows behavior, normal ChatGPT transport | NOT_RUN |
+| Local legacy archive and default-branch replacement | NOT_RUN |
 
-No dependency installation, browser pairing, new network listener outside the isolated fixture design, paid execution, production change, or access to personal Chrome content was performed. The prior GitHub tree is preserved at `archive/pre-browse-20261214` (`accd20404ab9e7af891f65517605b78291ad94b1`).
+## Resolved defects
 
-The next real acceptance must use a reviewed pinned Browse build and explicitly approved disposable Chrome profile, verify actual native consent and task ownership, run the synthetic fixture, independently observe browser-side cleanup and preserve personal tabs. Only then assess the daily profile, ChatGPT transport and retirement of legacy implementations. No automatic promotion from offline tests.
+The pinned Browse implementation returns both session and target inventories in one status response; the wrapper now uses that response for both checks. It requires the exact reviewed relay build, unchanged relay instance, local endpoint, compatible protocol and reported effective update mode off. The owner still has to control the actual dedicated relay's update configuration; the wrapper does not change global settings.
+
+Protocol errors, timeouts and ambiguous results poison the local transport. The final regression verifies that subsequent operations are refused rather than repeated. A real isolated CLI preflight exposed an unnecessary retained pending lock when launching an executable was denied (EACCES). The corrected code clears only its own record after verified no-dispatch startup settlement and server shutdown. Unknown browser outcomes still preserve recovery state. Both CLI cases are retained as permanent regression tests.
+
+## Repository and retirement
+
+The exact original BrowserEngine canary commit remains at `archive/pre-browse-20261214` (`accd20404ab9e7af891f65517605b78291ad94b1`). The new branch contains the pinned Browse source reference, one controller, one stdio transport, exclusive task lease, local fixture runner, tests and upstream license notices. BrowserMCP is a lifecycle design reference, not a second installed motor; the Universal Agent Browser Bridge lease concept is adapted. Old R56/R57 principles are included without their runtime dependency.
+
+The MSI was offline through the authorized maintenance connection. No Browse binary was available in the isolated test environment; its executable policy was respected. No package installation, live profile connection, production change, credential access or deletion of old local code was performed. The old main branch is retained until successful real acceptance; no automatic promotion from offline tests. Other repositories and active R9/desktop routes are outside this candidate's retirement scope.
+
+For final acceptance: use the existing authorized local connection and explicitly approved dedicated QA browser, verify the reviewed pinned Browse build, exercise the real fixture and independently observe actual tab/group removal and user-tab preservation, then evaluate normal Chrome and the ChatGPT connection. Retire old implementations only after equivalent live behavior is demonstrated.
