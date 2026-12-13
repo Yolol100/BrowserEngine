@@ -32,3 +32,5 @@ node test/native-browser-qa.mjs --scope-confirmed <absolute-existing-playwright-
 ```
 
 This creates and cleans a fresh disposable Chromium profile and dedicated local relay. It refuses occupied Browse ports and does not use the daily browser. It is not invoked by `npm test`.
+
+The harness now runs the actual published fixture CLI in a private temporary home instead of invoking the controller directly. It verifies STOP refusal, preservation of an existing synthetic pending task, successful entry-point execution, observed task lock and release, independent browser tab/group cleanup, and the preservation of an untouched synthetic tab. The shared STOP still applies.

@@ -24,3 +24,19 @@ Final receipt was produced on MSI by the local standalone QA runner with the exa
 The reproducible standalone harness is stored at test/native-browser-qa.mjs (relocated from the executed local .runtime harness with an explicit scope-confirmation argument). It uses existing Playwright only to launch the disposable Chromium QA profile, perform native pairing/QA settings UI and independently witness Chrome tab/group state; **all task browser actions run through the single native Browse engine**. Playwright is not a second runtime controller. The ordinary Chrome profile, active R9 route and production were not modified. No local legacy code was retired; earlier normal-profile recovery and explicit profile permission remain required. The previous GitHub canary and TypeScript adapter are preserved on archive/pre-browse-20261214 and archive/typescript-adapter-0.2.2-20261214. The original main branch stays unchanged until actual daily-profile acceptance.
 
 No general ChatGPT-to-daily-Chrome integration or long-running service is released by this isolated test.
+
+## Additional actual CLI acceptance — ten-step review, 2026-12-14
+
+Status: **PASS_NATIVE_CLI_ISOLATED**. Reviewed source commit `b592b6d2e8224089dd98516550eba8c6c3c2e41b` was identical to the clean MSI checkout and its native executable matched the pinned SHA-256. Existing isolated proof was retained; the additional acceptance exercised the actual published `src/fixture.mjs` entry point, not a direct controller call. The new standalone harness replaces the earlier duplicate direct-controller fixture setup at `test/native-browser-qa.mjs` (the prior harness remains in Git history).
+
+| New end-to-end check | Result |
+|---|---|
+| Synthetic private STOP refusal | PASS |
+| Existing synthetic pending record preserved; refusal before dispatch | PASS |
+| Actual fixture CLI with pinned runtime, official pairing and dedicated profile | PASS; exit 0 |
+| Six action witnesses and native trusted wheel witness | PASS |
+| Pending record observed with dispatched task, then cleared | PASS |
+| Physical task group created, task tab in background, sentinel preserved, group and tab removed | PASS |
+| CLI, MCP, relay, pairing process and disposable browser closed; temporary profile removed | PASS |
+
+MSI process 2124 completed with exit code 0; total additional harness runtime 12.46 s, not a browser latency benchmark. Runtime controller and binary were unchanged; 32 prior regression results remain valid for that source. No daily Chrome profile was connected or inspected, no existing lock was altered, no R9 or production change, no local legacy retirement or main-branch promotion. Actual daily use and a general guarded ChatGPT task connection remain outside this fixture's demonstrated scope. Earlier normal-profile recovery and authorization still need reconciliation before daily-profile acceptance.

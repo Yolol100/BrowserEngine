@@ -1,24 +1,22 @@
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import net from "node:net";
-import http from "node:http";
 import {spawn} from "node:child_process";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
 import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
-import {BROWSE_PIN,BROWSE_VERSION,newSessionId,runFixture} from "../src/controller.mjs";
+import {BROWSE_PIN,BROWSE_VERSION,newSessionId} from "../src/controller.mjs";
 import {connectBrowse} from "../src/mcp-stdio.mjs";
 // Standalone, explicitly approved disposable-browser test; never part of npm test.
 if(process.argv.length!==4||process.argv[2]!=="--scope-confirmed"||!path.isAbsolute(process.argv[3]))throw Error("EXPLICIT_QA_SCOPE_REQUIRED");
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"../.runtime");
 const exe=path.join(root,"verified-windows","windows-x64","browse.exe"),ext=path.join(root,"extension");
-const state=fs.mkdtempSync(path.join(root,"qa-state-")),profile=path.join(state,"chromium-profile"),home=path.join(state,"relay-home");
+const state=fs.mkdtempSync(path.join(root,"qa-state-")),profile=path.join(state,"chromium-profile"),home=path.join(state,"qa-state-relay");
 const stopFile=process.env.LOCALAPPDATA?path.join(process.env.LOCALAPPDATA,"BrowserControl","STOP"):null;
 const stop=()=>!!stopFile&&fs.existsSync(stopFile);
-const port=19997,id=newSessionId(),title="WA Browse QA "+id;
-let relay,pair,client,context,server,worker,relayExit,pairExit,receipt={status:"FAIL",scope:"disposable Chromium QA profile, native Browse only"},phase="preflight";
+const port=19997,id=newSessionId();
+let relay,pair,client,context,worker,relayExit,pairExit,cli,cliExit,receipt={status:"FAIL",scope:"disposable Chromium QA profile, native Browse only"},phase="preflight";
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function launch(args,env){const c=spawn(exe,args,{env,shell:false,windowsHide:true,stdio:["ignore","pipe","pipe"]});c.on("error",()=>{});c.stderr.resume();const exit=new Promise(r=>c.once("close",code=>r(code)));return {c,exit};}
 async function end(c,exit){if(!c)return true;if(c.exitCode===null&&c.signalCode===null){c.kill();await Promise.race([exit,sleep(3000)]);}return c.exitCode!==null||c.signalCode!==null;}
@@ -60,41 +58,71 @@ try{
  await settings.getByText("One group per task",{exact:true}).click({timeout:5000});
  await settings.getByText("One group per task",{exact:true}).waitFor({timeout:5000});
  await settings.close();receipt.grouping="session";
- phase="fixture";
- server=http.createServer((req,res)=>{
-  if(req.method!=="GET"||req.url!=="/qa/"+id){res.writeHead(404).end();return;}
-  res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"});
-  res.end('<!doctype html><meta charset=utf-8><title>'+title+'</title><style>body{font:18px system-ui;min-height:2600px}input,button{padding:12px;margin:8px}</style><h1>'+title+'</h1><p id="wa-marker">'+id+'</p><label>Fixture input <input id="field"></label><button id="go">Fixture click</button><p id="result">Waiting</p><script>document.body.dataset.moves=0;document.body.dataset.clicks=0;document.body.dataset.wheels=0;document.addEventListener("pointermove",e=>{if(e.isTrusted)document.body.dataset.moves=Number(document.body.dataset.moves)+1});document.addEventListener("wheel",e=>{if(e.isTrusted)document.body.dataset.wheels=Number(document.body.dataset.wheels)+1});document.querySelector("#go").onclick=e=>{if(e.isTrusted){document.body.dataset.clicks=Number(document.body.dataset.clicks)+1;document.querySelector("#result").textContent=document.querySelector("#field").value}}</script>');
- });
- await new Promise((resolve,reject)=>server.once("error",reject).listen(0,"127.0.0.1",resolve));
- const url="http://127.0.0.1:"+server.address().port+"/qa/"+id;
+ phase="cli_acceptance";
  const sentinel=await context.newPage();await sentinel.goto("about:blank");await sentinel.evaluate(()=>document.title="WA untouched QA sentinel");await sentinel.bringToFront();
- const inventory=()=>worker.evaluate(async ({url})=>{const tabs=await chrome.tabs.query({});const t=tabs.find(x=>x.url===url);const sentinel=tabs.find(x=>x.title==="WA untouched QA sentinel");const groups=await chrome.tabGroups.query({});return {task:t?{id:t.id,active:t.active,groupId:t.groupId,group:groups.find(g=>g.id===t.groupId)?.title}:null,sentinel:sentinel?{id:sentinel.id,active:sentinel.active}:null,groups:groups.length};},{url});
- const base=await inventory();assert(base.sentinel?.active,"QA_SENTINEL_NOT_ACTIVE");assert.equal(base.task,null);
- let owned,physical={created:false,closed:false,sentinelPreserved:false,background:false,groupRemoved:false},calls=0;
- const call=async(name,args)=>{calls++;const r=await client.call(name,args);
-  if(name==="tabs"&&args.action==="new"){
-   const logical="WA QA "+id,expected=(logical.length>28?logical.slice(0,27)+"…":logical)+"\u2063";let x;for(let i=0;i<20;i++){x=await inventory();if(x.task?.groupId>=0&&x.task.group===expected)break;await sleep(100);}assert(x.task&&x.task.groupId>=0&&x.task.group===expected,"NATIVE_GROUP_NOT_VERIFIED");owned=x.task;physical.created=true;physical.background=!x.task.active&&x.sentinel?.id===base.sentinel.id&&x.sentinel.active;assert(physical.background,"BACKGROUND_NOT_VERIFIED");
+ const inventory=()=>worker.evaluate(async()=>{const tabs=await chrome.tabs.query({});const task=tabs.filter(x=>/^http:\/\/127\.0\.0\.1:\d+\/qa\/wa-[a-f0-9]{24}$/.test(x.url||""));const sentinel=tabs.find(x=>x.title==="WA untouched QA sentinel");const groups=await chrome.tabGroups.query({});return {tasks:task.map(t=>({id:t.id,taskId:t.url.split("/").at(-1),active:t.active,groupId:t.groupId,group:groups.find(g=>g.id===t.groupId)?.title})),sentinel:sentinel?{id:sentinel.id,active:sentinel.active}:null,groups:groups.map(g=>g.id)};});
+ const base=await inventory();assert(base.sentinel?.active,"QA_SENTINEL_NOT_ACTIVE");assert.equal(base.tasks.length,0);
+ // Run the actual published fixture entry point. Its private home is inside
+ // this disposable state; shared STOP still refers to the real STOP path.
+ const cliHome=path.join(state,"cli-home");fs.mkdirSync(cliHome,{mode:0o700});
+ const lockRoot=path.join(cliHome,".webactueel-browserengine");
+ fs.mkdirSync(lockRoot,{mode:0o700});
+ const pending=path.join(lockRoot,"pending.json"),privateStop=path.join(lockRoot,"STOP");
+ const configPath=path.join(state,"config.json");
+ fs.writeFileSync(configPath,JSON.stringify({browseExecutable:exe,browserId,buildId:BROWSE_PIN.buildId,relayPort:port,runtimeHome:home,sha256:BROWSE_PIN.windowsArtifact.exeSha256}),{flag:"wx",mode:0o600});
+ const childEnv={...env,HOME:cliHome,USERPROFILE:cliHome,...(process.env.LOCALAPPDATA?{LOCALAPPDATA:process.env.LOCALAPPDATA}:{})};
+ async function runCli(observe=async()=>{}){
+  assert(!stop(),"STOP_ACTIVE");
+  let out="",err="",finished=false;
+  cli=spawn(process.execPath,[path.resolve(root,"../src/fixture.mjs"),"--scope-confirmed","--config",configPath],{env:childEnv,shell:false,windowsHide:true,stdio:["ignore","pipe","pipe"]});
+  cli.on("error",()=>{});cli.stdout.on("data",b=>{out+=b.toString();});cli.stderr.on("data",b=>{err+=b.toString();});
+  cliExit=new Promise(r=>cli.once("close",code=>{finished=true;r(code);}));
+  const deadline=Date.now()+60000;
+  while(!finished&&Date.now()<deadline){assert(!stop(),"STOP_ACTIVE");await observe();await sleep(75);}
+  assert(finished,"CLI_TIMEOUT");const code=await cliExit;
+  assert(out.length<100000&&err.length<100000,"UNEXPECTED_CLI_OUTPUT");
+  const result=JSON.parse(out.trim());cli=null;return {code,result};
+ }
+ // These two refusal probes use synthetic private state only.
+ fs.writeFileSync(privateStop,"QA stop",{flag:"wx",mode:0o600});
+ const stopped=await runCli();assert.equal(stopped.code,2);assert.equal(stopped.result.status,"BLOCKED");assert.equal(stopped.result.reason,"STOP_ACTIVE");assert.equal(fs.existsSync(pending),false);
+ fs.unlinkSync(privateStop);
+ const synthetic=JSON.stringify({sessionId:"synthetic-existing-task",dispatched:true,phase:"preserved"});
+ fs.writeFileSync(pending,synthetic,{flag:"wx",mode:0o600});
+ const locked=await runCli();assert.equal(locked.code,2);assert.equal(locked.result.status,"BLOCKED");assert.equal(fs.readFileSync(pending,"utf8"),synthetic);
+ assert.equal((await inventory()).tasks.length,0);fs.unlinkSync(pending);
+ receipt.refusals={stop:true,existingPendingPreserved:true,noBrowserAction:true};
+ let observedLock=false,owned=null,background=true,extraTask=false;
+ const {code:exitCode,result}=await runCli(async()=>{
+  if(fs.existsSync(pending)){try{const l=JSON.parse(fs.readFileSync(pending,"utf8"));if(l.dispatched===true)observedLock=true;}catch{}}
+  const x=await inventory();
+  if(x.tasks.length>1)extraTask=true;
+  for(const t of x.tasks){
+   const logical="WA QA "+t.taskId,expected=(logical.length>28?logical.slice(0,27)+"…":logical)+"\u2063";
+   if(t.groupId>=0&&t.group===expected){if(owned)assert.equal(t.id,owned.id,"QA_TAB_CHANGED");else owned=t;}
+   if(t.active||x.sentinel?.id!==base.sentinel.id||!x.sentinel.active)background=false;
   }
-  if(name==="tabs"&&args.action==="close"){
-   const x=await inventory();physical.closed=x.task===null;physical.sentinelPreserved=x.sentinel?.id===base.sentinel.id&&x.sentinel.active;physical.groupRemoved=x.groups===base.groups;
-  }
-  return r;
- };
- const result=await runFixture({call,spec:{url,title,browserId,sessionId:id,buildId:v.buildId,relayPort:port,relayInstance:v.instanceId,relayPid:v.pid},stop,record:x=>{fs.writeFileSync(path.join(state,"task-receipt.json"),JSON.stringify(x));}});
- receipt.controller=result;receipt.physical=physical;receipt.mcpCalls=calls;
- assert.equal(result.status,"PASS_RELAY_FIXTURE",result.reason||"CONTROLLER_FAILED");
- assert(physical.created&&physical.closed&&physical.sentinelPreserved&&physical.background&&physical.groupRemoved,"PHYSICAL_CLEANUP_FAILED");
- receipt.status="PASS_NATIVE_ISOLATED_BROWSER";
+ });
+ const after=await inventory();
+ receipt.controller=result;
+ receipt.cliExitCode=exitCode;
+ receipt.physical={created:!!owned,closed:!!owned&&after.tasks.length===0,sentinelPreserved:after.sentinel?.id===base.sentinel.id&&after.sentinel.active,background,groupRemoved:!!owned&&!after.groups.includes(owned.groupId)&&after.groups.length===base.groups.length};
+ receipt.pending={observedDuringDispatch:observedLock,cleared:!fs.existsSync(pending)&&result.pendingCleared===true};
+ assert.equal(exitCode,0,"ACTUAL_CLI_FAILED");assert.equal(result.status,"PASS_RELAY_FIXTURE",result.reason||"CONTROLLER_FAILED");
+ assert.deepEqual(result.checks,["navigate","snapshot","move","type","click","scroll"]);
+ assert(result.transportClosed&&result.fixtureServerClosed&&receipt.pending.observedDuringDispatch&&receipt.pending.cleared,"CLI_FINALIZATION_FAILED");
+ assert(!extraTask&&Object.values(receipt.physical).every(Boolean),"PHYSICAL_CLEANUP_FAILED");
+ assert.equal((await client.call("status")).tabs.length,0,"RELAY_TAB_REMAINS");
+ receipt.status="PASS_NATIVE_CLI_ISOLATED";
+
 }catch(e){receipt.phase=phase;receipt.reason=String(e.message).replace(/(?:chrome-extension|https?):\/\/\S+/g,"[url]").replace(/[A-Z0-9]{4}-[A-Z0-9]{4}/g,"[redacted]").slice(0,180);process.exitCode=1;}
 finally{
+ receipt.cliProcessClosed=await end(cli,cliExit);
  if(client)try{receipt.mcpClosed=await client.close();}catch{receipt.mcpClosed=false;}
  if(context)try{await context.close();receipt.browserClosed=true;}catch{receipt.browserClosed=false;}else receipt.browserClosed=true;
  receipt.pairProcessClosed=await end(pair,pairExit);receipt.relayClosed=await end(relay,relayExit);
- if(server)await new Promise(r=>{server.close(r);server.closeAllConnections();});
- receipt.fixtureClosed=!server?.listening;
- if(receipt.browserClosed&&receipt.relayClosed&&receipt.pairProcessClosed&&receipt.mcpClosed!==false){fs.rmSync(state,{recursive:true,force:true});receipt.tempStateRemoved=!fs.existsSync(state);}
+ if(receipt.cliProcessClosed&&receipt.browserClosed&&receipt.relayClosed&&receipt.pairProcessClosed&&receipt.mcpClosed!==false){fs.rmSync(state,{recursive:true,force:true});receipt.tempStateRemoved=!fs.existsSync(state);}
  if(!receipt.tempStateRemoved){receipt.status="FAIL_CLEANUP";process.exitCode=1;}
- fs.writeFileSync(path.join(root,"native-browser-receipt-"+id+".json"),JSON.stringify(receipt,null,2),{flag:"wx"});
+ fs.writeFileSync(path.join(root,"native-cli-receipt-"+id+".json"),JSON.stringify(receipt,null,2),{flag:"wx"});
  console.log(JSON.stringify(receipt));
 }
