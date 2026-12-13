@@ -50,3 +50,18 @@ node test/native-browser-qa.mjs --scope-confirmed <absolute-existing-playwright-
 ```
 
 The existing `--public-read-example` option and default synthetic QA remain available. If cleanup is uncertain, the outer lock/state is preserved and must be reconciled before another isolated run. No blind retry. Desktop Commander can invoke this one-shot command directly from an ordinary ChatGPT conversation on the authorized MSI. This is not a separately installed ChatGPT app or the user's ordinary Chrome profile.
+
+
+## Ordinary Chrome: explicitly scoped public-read candidate
+
+The official Chrome Web Store extension has been paired on the authorized MSI through its official setup page with a dedicated local loopback relay home. The extension is set to one group per task. Pairing material and the local connection file stay outside Git. No runtime service remains running between tasks.
+
+The Windows-only candidate reuses the pinned native controller and accepts exactly the existing four-field public-read task JSON, with explicit scope confirmation for each task:
+
+```powershell
+node src/daily-public-read.mjs --scope-confirmed --task <absolute-public-task-json-path>
+```
+
+It requires the existing approved daily connection, one Chrome window, no STOP or unfinished Browse task, no known active legacy task or matching preserved legacy group, the pinned binary and the exact paired browser. It starts its own loopback relay, reconnects without pairing again, checks the task document and origin, independently witnesses the one-tab physical group and original tabs, and returns bounded content only after exact cleanup and lock release. In a collapsed task group Chrome UI Automation may omit the child from the visible tab count; the uniquely named physical group must still report exactly one tab and all pre-existing tab identities must be preserved.
+
+This is a public-read development candidate, not unrestricted daily browser control. Do not use signed-in or private pages, arbitrary scripts, interactive actions or simultaneous legacy tasks. The legacy state check is not an atomic lock shared with the old Playwright router. Handoff, human takeover, pause/resume and broader task/recovery acceptance remain unverified. The original Playwright route and main branch remain unchanged.
