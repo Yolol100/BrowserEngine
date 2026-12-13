@@ -7,7 +7,7 @@ import { runFixture,newSessionId,taskSpec } from "./controller.mjs";
 import { connectBrowse } from "./mcp-stdio.mjs";
 const check=(ok,code)=>{if(!ok)throw Error(code);};
 const allowedEnv=new Set(["PATH","PATHEXT","SYSTEMROOT","WINDIR","COMSPEC","HOME","USERPROFILE","LOCALAPPDATA","APPDATA","TEMP","TMP","TMPDIR","LANG","USERNAME","USER","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_RUNTIME_DIR","PROGRAMFILES","PROGRAMFILES(X86)","PROGRAMDATA"]);
-let client,server,claimed=false,finished=false,pending,stopFile,output={status:"BLOCKED"};
+let client,server,claimed=false,transportAttempted=false,finished=false,pending,stopFile,output={status:"BLOCKED"};
 const id=newSessionId();
 try{
   check(process.argv.length===5&&process.argv[2]==="--scope-confirmed"&&process.argv[3]==="--config","EXPLICIT_LOCAL_SCOPE_REQUIRED");
@@ -20,7 +20,9 @@ try{
   check(fs.statSync(executable).isFile()&&createHash("sha256").update(fs.readFileSync(executable)).digest("hex")===config.sha256.toLowerCase(),"BINARY_HASH_CHANGED");
   const root=path.join(os.homedir(),".webactueel-browserengine");
   fs.mkdirSync(root,{recursive:true,mode:0o700});
-  check(fs.lstatSync(root).isDirectory()&&!fs.lstatSync(root).isSymbolicLink(),"PRIVATE_STATE_REQUIRED");
+  const rootInfo=fs.lstatSync(root);
+  check(rootInfo.isDirectory()&&!rootInfo.isSymbolicLink(),"PRIVATE_STATE_REQUIRED");
+  if(process.platform!=="win32")check(rootInfo.uid===process.getuid()&&(rootInfo.mode&0o077)===0,"PRIVATE_STATE_REQUIRED");
   pending=path.join(root,"pending.json");stopFile=path.join(root,"STOP");
   const stop=()=>fs.existsSync(stopFile)||(process.platform==="win32"&&!!process.env.LOCALAPPDATA&&fs.existsSync(path.join(process.env.LOCALAPPDATA,"BrowserControl","STOP")));
   check(!stop(),"STOP_ACTIVE");
@@ -40,9 +42,14 @@ try{
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>allowedEnv.has(k.toUpperCase())));
   check(!stop(),"STOP_ACTIVE");
+  transportAttempted=true;
   client=await connectBrowse(executable,{env,stop});
   output=await runFixture({call:client.call,spec:{url:"http://127.0.0.1:"+server.address().port+"/qa/"+id,title,browserId:config.browserId,sessionId:id,buildId:config.buildId},stop,record});
-}catch(e){const message=String(e?.message||"ERROR");output={status:claimed?"PRESERVED_NO_REPLAY":"BLOCKED",reason:/^[A-Z0-9_:-]{1,100}$/.test(message)?message:"LOCAL_PREFLIGHT_OR_TRANSPORT_FAILED",sessionId:id};}
+}catch(e){
+  const message=String(e?.message||"ERROR");
+  const safePreDispatch=claimed&&!client&&(!transportAttempted||e?.startupClosed===true);
+  output={status:claimed&&!safePreDispatch?"PRESERVED_NO_REPLAY":"BLOCKED",reason:/^[A-Z0-9_:-]{1,100}$/.test(message)?message:"LOCAL_PREFLIGHT_OR_TRANSPORT_FAILED",sessionId:id,...(safePreDispatch?{dispatched:false,transportClosed:true}:{})};
+}
 finally{
   if(client)try{output.transportClosed=await client.close();}catch{output.transportClosed=false;}
   if(server)await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});

@@ -18,7 +18,7 @@ export async function connectBrowse(executable,{env={},stop=()=>false,requestTim
   }
   child.stderr.resume();
   child.stdin.on("error",()=>{if(!closing)fail("TRANSPORT_LOST");});
-  child.on("error",()=>fail("TRANSPORT_LOST"));
+  child.on("error",e=>fail(e.code==="EACCES"?"LOCAL_EXECUTABLE_DENIED":"TRANSPORT_LOST"));
   const exited=new Promise(resolve=>child.once("close",code=>{ended=true;exitCode=code;if(pending.size)fail("TRANSPORT_LOST");resolve(true);}));
   function frame(buf){
     let m;try{m=JSON.parse(buf.toString("utf8"));}catch{fail("INVALID_JSONRPC_FRAME");return;}
@@ -92,5 +92,9 @@ export async function connectBrowse(executable,{env={},stop=()=>false,requestTim
       return r.structuredContent;
     };
     return {call,close};
-  }catch(e){await close();throw e;}
+  }catch(e){
+    // Initialization and tool discovery cannot dispatch a browser task. Report
+    // a settled startup child separately from successful browser-task cleanup.
+    await close();e.startupClosed=ended;throw e;
+  }
 }

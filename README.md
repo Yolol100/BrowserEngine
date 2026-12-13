@@ -23,7 +23,7 @@ Create a private local JSON configuration outside this repository containing exa
 node src/fixture.mjs --scope-confirmed --config /absolute/path/to/private-config.json
 ```
 
-No real site, account, arbitrary script, payment or credential is accepted by this fixture runner. Local pending state lives in the owner's private `~/.webactueel-browserengine` directory. A STOP file blocks new actions. Uncertain operations preserve the pending record and poison the connection; reconcile them rather than replaying. A proved pre-dispatch refusal clears its own lock only after verified transport/server shutdown. A successful run verifies the session and target are absent from the relay, but a real browser-side inventory is still needed to prove tab/group removal. The local transport and fixture server must also close before pending state is cleared. Do not treat an offline PASS as Chrome acceptance.
+No real site, account, arbitrary script, payment or credential is accepted by this fixture runner. Local pending state lives in the owner's private `~/.webactueel-browserengine` directory. A STOP file blocks new actions. Uncertain operations preserve the pending record and poison the connection; reconcile them rather than replaying. A proved pre-dispatch refusal, including a failed local executable launch with a settled startup process, clears its own lock only after verified transport/server shutdown. A successful run verifies the session and target are absent from the relay, but a real browser-side inventory is still needed to prove tab/group removal. The local transport and fixture server must also close before pending state is cleared. Do not treat an offline PASS as Chrome acceptance.
 
 ## Consolidation and rollback
 

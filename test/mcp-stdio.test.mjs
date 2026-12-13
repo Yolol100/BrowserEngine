@@ -50,3 +50,9 @@ test("uncertain timeout is not automatically replayed",async()=>fixture("timeout
 test("STOP refuses dispatch",async()=>fixture("normal",async(open,calls)=>{let stopped=false;const c=await open({stop:()=>stopped});stopped=true;await assert.rejects(c.call("status"),/STOP_OR_TRANSPORT_CLOSED/);assert.deepEqual(calls(),[]);}));
 
 for(const [mode,reason] of [["bad-frame","INVALID_JSONRPC_FRAME"],["oversize","JSONRPC_FRAME_TOO_LARGE"],["wrong-id","INVALID_JSONRPC_RESPONSE"]])test("poison transport on "+mode,async()=>fixture(mode,async(open,calls)=>{const c=await open();await assert.rejects(c.call("execute",{}),new RegExp(reason));await assert.rejects(c.call("status"),/TRANSPORT_POISONED/);assert.deepEqual(calls(),["execute"]);}));
+
+test("missing executable settles startup without browser task dispatch",async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"wa-mcp-missing-"));
+ try{await assert.rejects(connectBrowse(path.join(root,"absent-browse"),{env:{},requestTimeout:1000}),e=>e.message==="TRANSPORT_LOST"&&e.startupClosed===true);}
+ finally{fs.rmdirSync(root);}
+});
