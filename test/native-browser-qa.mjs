@@ -134,11 +134,11 @@ try{
    }
   },file);
   const last=await inspect(),r=result.result;
-  const snapshotVerified=typeof r.content==="string"&&r.content.includes("Example Domain");
-  receipt.publicRead={status:r.status,reason:r.reason??null,checks:r.checks??[],exitCode:result.code,snapshotVerified,pendingCleared:r.pendingCleared===true,transportClosed:r.transportClosed===true,physical:{created:!!opened,closed:!!opened&&last.tasks.length===0,background:!foreground,sentinelPreserved:last.sentinel?.id===base.sentinel.id&&last.sentinel.active,groupRemoved:!!opened&&!last.groups.includes(opened.groupId)&&last.groups.length===initial.groups.length}};
+  const textVerified=typeof r.content==="string"&&r.content.includes("Example Domain");
+  receipt.publicRead={status:r.status,reason:r.reason??null,checks:r.checks??[],exitCode:result.code,textVerified,pendingCleared:r.pendingCleared===true,transportClosed:r.transportClosed===true,physical:{created:!!opened,closed:!!opened&&last.tasks.length===0,background:!foreground,sentinelPreserved:last.sentinel?.id===base.sentinel.id&&last.sentinel.active,groupRemoved:!!opened&&!last.groups.includes(opened.groupId)&&last.groups.length===initial.groups.length}};
   assert.equal(result.code,0,r.reason||"PUBLIC_READ_FAILED");
-  assert.equal(r.status,"PASS_PUBLIC_READ");assert.deepEqual(r.checks,["navigate","snapshot"]);
-  assert(snapshotVerified&&r.pendingCleared&&r.transportClosed&&!fs.existsSync(pending),"PUBLIC_RESULT_NOT_VERIFIED");
+  assert.equal(r.status,"PASS_PUBLIC_READ");assert.deepEqual(r.checks,["navigate","read"]);
+  assert(textVerified&&r.pendingCleared&&r.transportClosed&&!fs.existsSync(pending),"PUBLIC_RESULT_NOT_VERIFIED");
   assert(!overlap&&Object.values(receipt.publicRead.physical).every(Boolean),"PUBLIC_PHYSICAL_WITNESS_FAILED");
   assert.equal((await client.call("status")).tabs.length,0,"PUBLIC_TAB_REMAINS");
   receipt.status="PASS_NATIVE_PUBLIC_READ";

@@ -18,12 +18,16 @@ function backend(fault=""){
    if(a.action==="list")return {tabs:opened&&!closed?[info()]:[]};
    if(a.action==="close"){assert.equal(a.tab,55);closed=true;return {closed:[55]};}
   }
-  if(name==="eval"){assert.equal(a.expression,'({url:location.href,title:document.title,doc:performance.timeOrigin})');return {value:{url:task.url,title:task.title,doc:123}};}
-  if(name==="snapshot")return {text:fault==="marker"?"Unexpected page":"# Example Domain\nPublic example page"};
+  if(name==="eval"){
+   const base={url:task.url,title:task.title,doc:123};
+   if(a.expression==='({url:location.href,title:document.title,doc:performance.timeOrigin})')return {value:base};
+   assert.equal(a.expression,'({url:location.href,title:document.title,doc:performance.timeOrigin,ready:document.readyState,text:(document.body?.innerText??"").slice(0,12000)})');
+   return {value:{...base,ready:"complete",text:fault==="marker"?"Unexpected page":fault==="oversize"?"x".repeat(12001):"# Example Domain\nPublic example page",...(fault==="changed-doc"?{doc:456}:{})}};
+  }
   throw Error("UNEXPECTED_TOOL");
  };
  return {calls,call};
 }
 test("public task exact schema and bounded public HTTPS",()=>{assert.deepEqual(parsePublicTask(task),task);for(const url of ["http://example.com/","https://127.0.0.1/","https://[::1]/","https://a.internal/","https://u:p@example.com/","https://example.com/?token=x","https://example.com:444/"])assert.throws(()=>parsePublicTask({...task,url}),/PUBLIC_HTTPS_REQUIRED/);assert.throws(()=>parsePublicTask({...task,code:"anything"}),/INVALID_PUBLIC_TASK/);});
-test("public task uses same lifecycle, read-only snapshot and exact close",async()=>{const b=backend(),r=await runTask({call:b.call,spec});assert.equal(r.status,"PASS_PUBLIC_READ");assert.deepEqual(r.checks,["navigate","snapshot"]);assert.equal(r.content,"# Example Domain\nPublic example page");assert.ok(!b.calls.some(x=>["click","fill","hover","scroll"].includes(x.name)));assert.equal(b.calls.filter(x=>x.name==="tabs"&&x.a.action==="close").length,1);});
-for(const [fault,reason] of [["scope","TAB_SCOPE_CHANGED"],["marker","SNAPSHOT_UNVERIFIED"],["wrong-url","OWNED_TAB_CHANGED"]])test("public task stops without returning content or closing on "+fault,async()=>{const b=backend(fault),r=await runTask({call:b.call,spec});assert.equal(r.status,"PRESERVED_NO_REPLAY");assert.equal(r.reason,reason);assert.equal(r.content,undefined);assert.ok(!b.calls.some(x=>x.name==="tabs"&&x.a.action==="close"));});
+test("public task uses same lifecycle, fixed bounded text read and exact close",async()=>{const b=backend(),r=await runTask({call:b.call,spec});assert.equal(r.status,"PASS_PUBLIC_READ");assert.deepEqual(r.checks,["navigate","read"]);assert.equal(r.content,"# Example Domain\nPublic example page");assert.ok(!b.calls.some(x=>["click","fill","hover","scroll","snapshot"].includes(x.name)));assert.equal(b.calls.filter(x=>x.name==="tabs"&&x.a.action==="close").length,1);});
+for(const [fault,reason] of [["scope","TAB_SCOPE_CHANGED"],["marker","PUBLIC_TEXT_UNVERIFIED"],["wrong-url","OWNED_TAB_CHANGED"],["oversize","PUBLIC_TEXT_UNVERIFIED"],["changed-doc","DOCUMENT_CHANGED"]])test("public task stops without returning content or closing on "+fault,async()=>{const b=backend(fault),r=await runTask({call:b.call,spec});assert.equal(r.status,"PRESERVED_NO_REPLAY");assert.equal(r.reason,reason);assert.equal(r.content,undefined);assert.ok(!b.calls.some(x=>x.name==="tabs"&&x.a.action==="close"));});

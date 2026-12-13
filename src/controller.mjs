@@ -31,6 +31,7 @@ export function taskSpec({url,title,browserId,sessionId,buildId,relayPort,relayI
 }
 const proofExpression='({url:location.href,title:document.title,doc:performance.timeOrigin,marker:document.querySelector("#wa-marker")?.textContent,moves:Number(document.body.dataset.moves||0),clicks:Number(document.body.dataset.clicks||0),wheels:Number(document.body.dataset.wheels||0),input:document.querySelector("#field")?.value,result:document.querySelector("#result")?.textContent,scroll:document.scrollingElement?.scrollTop})';
 const publicProofExpression='({url:location.href,title:document.title,doc:performance.timeOrigin})';
+const publicTextExpression='({url:location.href,title:document.title,doc:performance.timeOrigin,ready:document.readyState,text:(document.body?.innerText??"").slice(0,12000)})';
 function proof(p,s,doc){
  if(s.publicTask){check(p&&p.url===s.url&&p.title===s.title&&Number.isFinite(p.doc)&&(doc===undefined||p.doc===doc),"DOCUMENT_CHANGED");return p;}
  check(p&&p.url===s.url&&p.title===s.title&&p.marker===s.sessionId&&Number.isFinite(p.doc)&&(doc===undefined||p.doc===doc),"DOCUMENT_CHANGED");
@@ -73,8 +74,23 @@ export async function runTask({call,spec,stop=()=>false,record=()=>{}}){
    phase="new";dispatched=true;save();
    const t=await invoke("tabs",{action:"new",id:s.sessionId,group:s.group,url:s.url,browser:s.browserId,allowedOrigins:[s.origin],keepOpen:true,keepVisible:false,...(s.publicTask?{readOnly:true}:{})});
    check(t.existed!==true&&Number.isSafeInteger(t.tab)&&t.tab>0,"NEW_TAB_UNVERIFIED");tab=t.tab;assertTab(t,true,true);await own();last=await readProof();doc=last.doc;receipt.checks.push("navigate");save();
-   await step("snapshot",async()=>{const r=await invoke("snapshot",{tab,frames:false,...(s.publicTask?{maxItems:80}:{})});check(typeof r.text==="string"&&r.text.includes(s.publicTask?s.publicTask.marker:s.title),"SNAPSHOT_UNVERIFIED");if(s.publicTask)content=r.text.slice(0,12000);return r;});
-   if(!s.publicTask){
+   if(s.publicTask){
+    await step("read",async()=>{
+     // A bounded, fixed DOM-text read, not task-supplied JavaScript. The
+     // native accessibility snapshot may omit public content in a hidden tab.
+     // Poll only successful read responses while the same document is loading.
+     for(let i=0;i<20;i++){
+      const r=await invoke("eval",{tab,expression:publicTextExpression,timeout:5000});
+      const v=proof(r.value,s,doc);
+      check(typeof v.text==="string"&&v.text.length<=12000&&["loading","interactive","complete"].includes(v.ready),"PUBLIC_TEXT_UNVERIFIED");
+      if(v.ready!=="loading"&&v.text.includes(s.publicTask.marker)){content=v.text;return r;}
+      if(v.ready==="complete")break;
+      await new Promise(resolve=>setTimeout(resolve,150));
+     }
+     throw Error("PUBLIC_TEXT_UNVERIFIED");
+    });
+   }else{
+   await step("snapshot",async()=>{const r=await invoke("snapshot",{tab,frames:false});check(typeof r.text==="string"&&r.text.includes(s.title),"SNAPSHOT_UNVERIFIED");return r;});
    await step("move",async()=>invoke("hover",{tab,selector:"#go",timeout:5000}),({before,after})=>{check(after.moves>before.moves,"MOVE_NOT_VERIFIED");});
    await step("type",async()=>invoke("fill",{tab,selector:"#field",value:FIXTURE_TEXT,timeout:5000}),({after})=>{check(after.input===FIXTURE_TEXT,"TYPE_NOT_VERIFIED");});
    await step("click",async()=>invoke("click",{tab,selector:"#go",timeout:5000}),({before,after})=>{check(after.clicks===before.clicks+1&&after.result===FIXTURE_TEXT,"CLICK_NOT_VERIFIED");});
