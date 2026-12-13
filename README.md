@@ -125,3 +125,14 @@ The live fixture QA uses a transient authenticated-by-random-path loopback SSE v
 The staged `src/legacy-router-shared.ps1` preserves the original R9 flags and receipt contract while acquiring the same durable cross-route lock. It has been run only in actual plan-only mode, including a blocked collision. Unknown dispatched outcomes retain the lease. It is not installed on the active route. Migration requires an approved local session, exact pinned original backup, tested execution and rollback; do not substitute a direct local executor for absent NovaCloud authority. The original launcher remains byte-for-byte unchanged.
 
 Completed synthetic recovery accepts an explicit `--completed` argument only for a matching completed record, absent relay tabs and group, dead original process, and an independently checked current inventory. It closes no tab and does not retroactively claim a failed original baseline witness succeeded. Unknown ordinary tabs must remain untouched.
+
+
+## Daily Chrome live preview acceptance - development only
+
+The full ordinary Chrome synthetic live plan now passes with the task-local viewer. The post-fill capture path can re-sample a late wheel/scroll change only in the synthetic fixture. It requires stable geometry, pointer and scroll/wheel counters, preserves the verified input/click/result and pointer down/up/raw-click witnesses, and never dispatches another input to repair an image. The scoped development test is:
+
+```powershell
+node test/daily-interactive-qa.mjs --scope-confirmed --live
+```
+
+This passes ordinary-profile synthetic live frames; it is still an action-boundary loopback preview, not a continuous FPS stream or a ChatGPT card integration. The physical human Continue test and authorized migration/execution of the active router remain outstanding. No active launcher or access scope change.

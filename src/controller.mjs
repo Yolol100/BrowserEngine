@@ -82,22 +82,25 @@ export async function runTask({call,spec,stop=()=>false,record=()=>{},pauseGate,
    }
    throw Error("SCROLL_DID_NOT_SETTLE");
   }
-  async function captureFrame(before,status,sink){
-   const unchanged=p=>{const changed=["clicks","input","result","wheels"].filter(k=>p[k]!==before[k]);if(changed.length)receipt.previewDiagnostic={changed};check(!changed.length,"PREVIEW_INPUT_CHANGED");};
+  async function captureFrame(before,status,sink,{fieldScroll=false}={}){
+   // Only the synthetic post-fill preview may re-sample late scrolling.
+   // Other effects, document identity, user handoff and actual form input
+   // remain strict. No browser input is dispatched by this retry path.
+   const unchanged=p=>{const keys=["clicks","input","result","downs","ups","rawClicks",...(fieldScroll?[]:["wheels"])];const changed=keys.filter(k=>p[k]!==before[k]);if(changed.length)receipt.previewDiagnostic={changed};check(!changed.length,"PREVIEW_INPUT_CHANGED");};
    let sample=before;
    for(let i=0;i<5;i++){
-    await own();const shot=await invoke("screenshot",{tab,format:"png",scale:"css"});await own();const p=await readProof();
-    unchanged(p);
+    await own();const shot=await invoke("screenshot",{tab,format:"png",scale:"css"});await own();const p=await readProof();unchanged(p);
     try{
      assertPresenceGeometry(sample,p,shot);
-     // A native fill can scroll its field into view after returning. Only
-     // read/capture again, never send another input. Require the image's
-     // geometry and scroll position to match one stable document sample.
-     check(sample.scroll===p.scroll,"PREVIEW_DOCUMENT_CHANGED");
+     check(sample.scroll===p.scroll&&sample.wheels===p.wheels&&sample.moves===p.moves,"PREVIEW_DOCUMENT_CHANGED");
     }catch(e){
      if(e.message!=="PREVIEW_DOCUMENT_CHANGED"||i===4)throw e;
      receipt.previewReadRetries=(receipt.previewReadRetries??0)+1;
-     await new Promise(resolve=>setTimeout(resolve,200));await own();sample=await readProof();unchanged(sample);continue;
+     if(fieldScroll&&sample.wheels!==p.wheels){
+      receipt.fieldWheelResettles=(receipt.fieldWheelResettles??0)+1;
+      await settleScroll(false);
+     }else await new Promise(resolve=>setTimeout(resolve,200));
+     await own();sample=await readProof();unchanged(sample);continue;
     }
     return sink({png:shot.png,width:shot.width,height:shot.height,x:p.pointerX,y:p.pointerY,status});
    }
@@ -111,7 +114,7 @@ export async function runTask({call,spec,stop=()=>false,record=()=>{},pauseGate,
    // A failed capture must never become an invitation to repeat the input.
    receipt.checks.push(action);save();
    if(action==="move"&&preview){phase="preview";save();receipt.presencePreview=await captureFrame(after,"RUN",preview);save();}
-   if(livePreview&&["move","type","click"].includes(action)){if(action==="type"){phase="live_settle";save();await settleScroll(false);after=await readProof();}phase="live_preview";save();receipt.livePresence=await captureFrame(after,"RUN",livePreview);save();}
+   if(livePreview&&["move","type","click"].includes(action)){if(action==="type"){phase="live_settle";save();await settleScroll(false);after=await readProof();}phase="live_preview";save();receipt.livePresence=await captureFrame(after,"RUN",livePreview,{fieldScroll:action==="type"});save();}
   }
   try{
    check((await status()).length===0,"EXISTING_QA_TABS");

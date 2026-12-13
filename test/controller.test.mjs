@@ -77,3 +77,18 @@ test("only read-only capture retries when geometry is temporarily different",asy
  const r=await runFixture({spec:{...spec,plan,fixtureKeepVisible:true},call,livePreview:async()=>({frames:1})});
  assert.equal(r.status,"PASS_RELAY_FIXTURE");assert.equal(r.previewReadRetries,1);assert.equal(shots,2);assert.equal(b.calls.filter(x=>x.name==="click").length,1);
 });
+test("late wheel after synthetic fill is re-sampled without repeating input; other changes remain refused",async()=>{
+ for(const scenario of ["fill-wheel","fill-click","click-wheel"]){
+  const b=backend(),action=scenario==="click-wheel"?{action:"click"}:{action:"type",value:"safe fixture"},plan={mode:"fixture-interactive",actions:[action]};let shots=0,changed=false;
+  const call=async(name,args)=>{
+   if(name==="screenshot"){shots++;changed=true;return {png:Buffer.alloc(40),width:1000,height:600}}
+   const r=await b.call(name,args);
+   if(name==="eval"){Object.assign(r.value,{pointerX:100,pointerY:100,width:1000,height:600,clientWidth:1000,clientHeight:600,dpr:1});if(changed){if(scenario==="fill-click")r.value.clicks++;else r.value.wheels++}}
+   return r
+  };
+  const r=await runFixture({spec:{...spec,plan,fixtureKeepVisible:true},call,livePreview:async()=>({frames:1})});
+  assert.equal(b.calls.filter(x=>x.name===(action.action==="type"?"fill":"click")).length,1);
+  if(scenario==="fill-wheel"){assert.equal(r.status,"PASS_RELAY_FIXTURE");assert.equal(r.fieldWheelResettles,1);assert.equal(shots,2)}
+  else{assert.equal(r.status,"PRESERVED_NO_REPLAY");assert.equal(r.reason,"PREVIEW_INPUT_CHANGED");assert.equal(shots,1)}
+ }
+});
