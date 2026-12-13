@@ -13,15 +13,21 @@ import {connectBrowse} from "../src/mcp-stdio.mjs";
 // No normal-profile connection, persistent pairing, or background service.
 const args=process.argv.slice(2);
 const taskOnly=args.length===4&&args[2]==="--task";
-if(args[0]!=="--scope-confirmed"||typeof args[1]!=="string"||!path.isAbsolute(args[1])||!(args.length===2||args.length===3&&args[2]==="--public-read-example"||taskOnly))throw Error("EXPLICIT_QA_SCOPE_REQUIRED");
 const publicExample=args[2]==="--public-read-example";
 let publicTask;
-if(taskOnly){
- const f=args[3];
- if(!path.isAbsolute(f))throw Error("INVALID_PUBLIC_TASK_FILE");
- const st=fs.lstatSync(f);
- if(!st.isFile()||st.isSymbolicLink()||st.size<2||st.size>8192)throw Error("INVALID_PUBLIC_TASK_FILE");
- publicTask=parsePublicTask(JSON.parse(fs.readFileSync(f,"utf8")));
+try{
+ if(args[0]!=="--scope-confirmed"||typeof args[1]!=="string"||!path.isAbsolute(args[1])||!(args.length===2||args.length===3&&publicExample||taskOnly))throw Error("EXPLICIT_QA_SCOPE_REQUIRED");
+ if(taskOnly){
+  const f=args[3];
+  if(!path.isAbsolute(f))throw Error("INVALID_PUBLIC_TASK_FILE");
+  const st=fs.lstatSync(f);
+  if(!st.isFile()||st.isSymbolicLink()||st.size<2||st.size>8192)throw Error("INVALID_PUBLIC_TASK_FILE");
+  publicTask=parsePublicTask(JSON.parse(fs.readFileSync(f,"utf8")));
+ }
+}catch(e){
+ const reason=String(e?.message??"");
+ fs.writeSync(1,JSON.stringify({status:"BLOCKED",phase:"preflight",dispatched:false,reason:/^[A-Z0-9_:-]{1,100}$/.test(reason)?reason:"INVALID_TASK_INPUT"})+"\n");
+ process.exit(2);
 }
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"../.runtime");
