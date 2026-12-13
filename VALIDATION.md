@@ -1,3 +1,17 @@
+# BrowserEngine 0.2.2 — Windows validation
+
+Status: **WINDOWS_OFFLINE_PASS; LIVE_BROWSER_NOT_RUN; NOT_RELEASED**.
+
+- Source commit tested: `554cbd872d9219b39d980098b11fce54ce2547d8`. Node.js v24.22.3 on Windows. The exact candidate was cloned with the upstream Browse submodule checked out at `5f5735d8af47f27aa7b5a32d40840c659ce8c0d1`. The first Windows run of 0.2.1 revealed 31 passed and one failed CLI preflight. A separate harmless invalid-executable probe established that native Windows Node spawn throws synchronously with code UNKNOWN and syscall spawn.
+- Corrected 0.2.2: the actual Node spawn API's synchronous OS rejection is handled as a settled no-dispatch startup failure; injected transport errors do not prove no child exists. The existing unknown-browser-outcome preservation is unchanged.
+- Final Windows run: `npm test` exit 0, **33 passed, 0 failed, 0 skipped**, clean Git working tree. The suite duration was 2106.1582 ms. This is offline controller/transport/CLI evidence, not actual Browse browser performance.
+- The local direct Desktop Commander connection successfully performed the Git checkout, source update and test execution. No browser profile, pairing, credentials, R9, installed extension, old local source or production service was changed.
+- Runtime readiness: Browse executable and Bun not found on the Windows PATH. The official upstream release v0.4.0 tag resolves to `9f66c2429fec2f9b2b7ccc6186b816934db5d6de`, not the pinned development commit. Do not substitute a release binary merely because its version label matches. A reviewed matching build and a separately approved dedicated QA browser/pairing remain necessary. Actual browser operation, daily profile acceptance, legacy local retirement and main-branch replacement remain NOT_RUN.
+
+The following 0.2.1 evidence is historical; it is not a Linux re-test of 0.2.2.
+
+---
+
 # BrowserEngine 0.2.1 — consolidation validation
 
 Status (2026-12-14): **OFFLINE_PASS; LIVE_ACCEPTANCE_NOT_RUN; NOT_RELEASED**.
