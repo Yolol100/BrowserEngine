@@ -9,5 +9,5 @@
     "install:browser": "playwright install --with-deps chromium --only-shell",
     "canary": "node canary.mjs"
   },
-  "dependencies": { "playwright": "1.65.1" }
+  "dependencies": { "playwright": "1.66.0" }
 }
