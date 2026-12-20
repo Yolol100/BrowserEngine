@@ -35,7 +35,8 @@ jobs:
           cat > "$OPENCLAW_CONFIG_PATH" <<'JSON'
           {
             "gateway": {"mode": "local", "bind": "loopback", "port": 18793, "auth": {"mode": "token"}},
-            "agents": {"defaults": {"sandbox": {"mode": "all", "scope": "session", "workspaceAccess": "none"}}},
+            "models": {"mode":"replace","providers":{"localfixture":{"baseUrl":"http://127.0.0.1:18794/v1","apiKey":"fixture-not-a-secret","api":"openai-completions","models":[{"id":"fixture","name":"Fixture","input":["text"],"contextWindow":32000,"maxTokens":2048}]}}},
+            "agents": {"defaults": {"model":{"primary":"localfixture/fixture"},"sandbox": {"mode": "all", "scope": "session", "workspaceAccess": "none"}}},
             "tools": {"allow": ["browser"], "deny": ["exec", "process", "read", "write", "edit", "apply_patch", "web_fetch", "web_search", "message"]},
             "browser": {
               "enabled": true, "defaultProfile": "qa", "noSandbox": false,
@@ -103,6 +104,33 @@ jobs:
           cli="$qa/app/node_modules/.bin/openclaw"
           test -x "$cli"
           "$cli" --version
+          cat > "$qa/model.py" <<'PY'
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          import json, pathlib, sys
+          receipt = pathlib.Path(sys.argv[1])
+          class Handler(BaseHTTPRequestHandler):
+              def log_message(self, *_): pass
+              def do_POST(self):
+                  if self.path != "/v1/chat/completions":
+                      self.send_error(404); return
+                  data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                  names = sorted(t.get("function", {}).get("name", "") for t in data.get("tools", []))
+                  if data.get("model") != "fixture" or names != ["browser"]:
+                      self.send_error(422, "Unexpected model or tool surface"); return
+                  receipt.write_text("browser\n")
+                  result = {"id":"fixture","object":"chat.completion.chunk","created":1,"model":"fixture"}
+                  chunks = [{"role":"assistant","content":"OPENCLAW_AGENT_TOOL_SURFACE_OK"},{}]
+                  self.send_response(200)
+                  self.send_header("Content-Type","text/event-stream")
+                  self.end_headers()
+                  for i, delta in enumerate(chunks):
+                      result["choices"] = [{"index":0,"delta":delta,"finish_reason":None if i == 0 else "stop"}]
+                      self.wfile.write(("data: "+json.dumps(result)+"\n\n").encode())
+                  self.wfile.write(b"data: [DONE]\n\n")
+          HTTPServer(("127.0.0.1",18794), Handler).serve_forever()
+          PY
+          python3 "$qa/model.py" "$qa/agent-tool-surface" > "$qa/model.log" 2>&1 &
+          children+=("$!")
           "$cli" gateway --bind loopback --port 18793 > "$qa/gateway.log" 2>&1 &
           children+=("$!")
           for x in {1..30}; do
@@ -137,3 +165,7 @@ jobs:
           await check("read", {path:"nonexistent-qa-fixture.txt"},404);
           await check("exec", {command:"printf harmless-qa-probe"},404);
           JS
+          timeout 70 "$cli" agent --agent main --message "Report only the fixture acknowledgement." --json > "$qa/agent.json"
+          grep -Fxq browser "$qa/agent-tool-surface"
+          grep -Fq OPENCLAW_AGENT_TOOL_SURFACE_OK "$qa/agent.json"
+          echo OPENCLAW_AGENT_BROWSER_ONLY_CONFIRMED
