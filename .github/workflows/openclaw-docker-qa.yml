@@ -59,9 +59,22 @@ jobs:
           ss -Hltn 'sport = :18792' | awk '{print $4}' | grep -Fxq '127.0.0.1:18792'
           test "$(ss -Hltn 'sport = :18792' | wc -l)" = 1
           node --input-type=module <<'JS'
-          const tabs = await (await fetch("http://127.0.0.1:18792/json/list")).json();
-          const tab = tabs.find(t => t.url.startsWith("chrome://sandbox"));
-          if (!tab) throw new Error("Missing browser sandbox status tab");
+          const endpoint = "http://127.0.0.1:18792";
+          let tab;
+          for (let i=0; i<10; i++) {
+            const tabs = await (await fetch(endpoint + "/json/list")).json();
+            tab = tabs.find(t => t.url.startsWith("chrome://sandbox"));
+            if (tab?.webSocketDebuggerUrl) break;
+            if (i===2) {
+              const created = await fetch(endpoint + "/json/new?chrome://sandbox/", {method:"PUT"});
+              if (!created.ok) throw new Error("Browser refused local status tab: " + created.status);
+              tab = await created.json();
+              if (tab?.webSocketDebuggerUrl) break;
+            }
+            await new Promise(resolve=>setTimeout(resolve,300));
+          }
+          if (!tab?.webSocketDebuggerUrl) throw new Error("Missing browser sandbox status tab");
+          await new Promise(resolve=>setTimeout(resolve,700));
           const u = new URL(tab.webSocketDebuggerUrl);
           if (u.protocol !== "ws:" || u.hostname !== "127.0.0.1" || u.port !== "18792") throw new Error("Non-local CDP URL");
           const socket = new WebSocket(u);
