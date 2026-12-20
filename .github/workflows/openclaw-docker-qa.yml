@@ -1,4 +1,4 @@
-name: Chromium sandbox smoke
+name: Chromium sandbox with pinned seccomp profile
 'on':
   push:
     branches:
@@ -15,9 +15,17 @@ jobs:
           set -euo pipefail
           image=ghcr.io/openclaw/openclaw@sha256:a503031df156d41c8931199aacaefe4ea6661936c0dd6c1ba609b2b1f783e0c8
           docker version --format 'Docker daemon {{.Server.Version}}'
+          profile="$RUNNER_TEMP/chromium-seccomp.json"
+          curl --fail --silent --show-error --location --proto '=https' --max-time 30 \
+            'https://raw.githubusercontent.com/microsoft/playwright/80581972582c9565e141c5fedd3c5fa10cc0e38b/utils/docker/seccomp_profile.json' -o "$profile"
+          test "$(git hash-object "$profile")" = 'fddc05fb520affb145404e6f6f647ca96af8087d'
+          echo "PLAYWRIGHT_SECCOMP_PROFILE_VERIFIED"
+          for setting in /proc/sys/kernel/unprivileged_userns_clone /proc/sys/kernel/apparmor_restrict_unprivileged_userns; do
+            if test -r "$setting"; then printf '%s=' "$(basename "$setting")"; cat "$setting"; fi
+          done
           docker pull --platform linux/amd64 "$image"
           docker run --rm --pull=never --network=none --read-only \
-            --user=1000:1000 --cap-drop=ALL --security-opt=no-new-privileges \
+            --user=1000:1000 --cap-drop=ALL --security-opt=no-new-privileges --security-opt="seccomp=$profile" \
             --pids-limit=256 --memory=1g --shm-size=256m \
             --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m \
             --env HOME=/tmp --entrypoint /bin/sh "$image" -eu -c '
@@ -43,7 +51,7 @@ jobs:
               echo CHROMIUM_LOCAL_FIXTURE_OK
               timeout 30 "$bin" --headless --no-first-run --disable-background-networking --disable-sync \
                 --user-data-dir=/tmp/fixture/sandbox-profile --dump-dom chrome://sandbox > /tmp/fixture/sandbox
-              grep -Eiq "Namespace Sandbox</td>[[:space:]]*<td[^>]*>Yes" /tmp/fixture/sandbox
-              grep -Eiq "Seccomp-BPF sandbox</td>[[:space:]]*<td[^>]*>Yes" /tmp/fixture/sandbox
+              tr "\n" " " < /tmp/fixture/sandbox | grep -Eiq "(Namespace Sandbox|PID namespaces)</td>[[:space:]]*<td[^>]*>[[:space:]]*Yes"
+              tr "\n" " " < /tmp/fixture/sandbox | grep -Eiq "Seccomp-BPF sandbox</td>[[:space:]]*<td[^>]*>[[:space:]]*Yes"
               echo CHROMIUM_NAMESPACE_AND_SECCOMP_SANDBOX_OK
             '
