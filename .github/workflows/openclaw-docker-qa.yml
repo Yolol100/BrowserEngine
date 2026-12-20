@@ -12,7 +12,8 @@ jobs:
     timeout-minutes: 15
     env:
       UPSTREAM: f3484c090a2a9d18b6ab08360751fb5777898882
-      IMAGE: openclaw-wa-qa:f3484c0
+      FIX: 6838951fa5208390afc755394ee84507d080d4a8
+      IMAGE: openclaw-wa-qa:f3484c0-fix6838951
     steps:
       - name: Fetch only the pinned public source and verify provenance
         shell: bash
@@ -30,6 +31,17 @@ jobs:
           printf '%s  %s\n' c3c4601486630c689ffd1a0e7a34f4b8cf8e7231e41c312ad33afdf4487d8ded \
             "$src/patches/baileys@7.0.0-rc14.patch" | sha256sum --check
           printf 'UPSTREAM_PIN_AND_PATCH_OK %s\n' "$UPSTREAM"
+          path=extensions/whatsapp/src/approval-auth.ts
+          test "$(git -C "$src" hash-object "$path")" = f2bebb7f83785e92a9c146f13d65aa9192d01dcb
+          timeout 90 git -C "$src" -c credential.helper= -c core.hooksPath=/dev/null fetch \
+            --no-tags --depth=1 https://github.com/openclaw/openclaw.git "$FIX"
+          test "$(git -C "$src" rev-parse FETCH_HEAD)" = "$FIX"
+          git -C "$src" show "$FIX:$path" > "$RUNNER_TEMP/openclaw-approval-auth.ts"
+          test "$(git -C "$src" hash-object "$RUNNER_TEMP/openclaw-approval-auth.ts")" = af35c79285bc4dc3315047cac552926fd2e28951
+          cp "$RUNNER_TEMP/openclaw-approval-auth.ts" "$src/$path"
+          test "$(git -C "$src" diff --name-only)" = "$path"
+          git -C "$src" diff --check
+          printf 'OFFICIAL_WHATSAPP_ONLY_FIX_OK %s %s\n' "$FIX" "$(git -C "$src" hash-object "$path")"
       - name: Build the official image with WhatsApp selected
         shell: bash
         run: |
