@@ -1,57 +1,102 @@
-name: Chromium sandbox with pinned seccomp profile
+name: OpenClaw loopback browser proof
 'on':
   push:
     branches:
       - qa/openclaw-docker-smoke
 permissions: {}
 jobs:
-  chromium-sandbox:
+  sandboxed-browser-attach:
     runs-on: ubuntu-24.04
     timeout-minutes: 9
     steps:
-      - name: Run one local browser fixture without accounts
+      - name: Prove browser sandbox and a local OpenClaw read
         shell: bash
         run: |
           set -euo pipefail
-          image=ghcr.io/openclaw/openclaw@sha256:a503031df156d41c8931199aacaefe4ea6661936c0dd6c1ba609b2b1f783e0c8
-          docker version --format 'Docker daemon {{.Server.Version}}'
-          profile="$RUNNER_TEMP/chromium-seccomp.json"
-          curl --fail --silent --show-error --location --proto '=https' --max-time 30 \
-            'https://raw.githubusercontent.com/microsoft/playwright/80581972582c9565e141c5fedd3c5fa10cc0e38b/utils/docker/seccomp_profile.json' -o "$profile"
-          test "$(git hash-object "$profile")" = 'fddc05fb520affb145404e6f6f647ca96af8087d'
-          echo "PLAYWRIGHT_SECCOMP_PROFILE_VERIFIED"
-          for setting in /proc/sys/kernel/unprivileged_userns_clone /proc/sys/kernel/apparmor_restrict_unprivileged_userns; do
-            if test -r "$setting"; then printf '%s=' "$(basename "$setting")"; cat "$setting"; fi
+          test "$(id -u)" -ne 0
+          qa="$(mktemp -d "$RUNNER_TEMP/openclaw-qa.XXXXXX")"
+          chmod 700 "$qa"
+          children=()
+          cleanup() {
+            if (("$#")); then kill "$@" 2>/dev/null || true; fi
+          }
+          trap 'cleanup "${children[@]}"' EXIT
+          export HOME="$qa/home"
+          export OPENCLAW_STATE_DIR="$qa/state"
+          export OPENCLAW_CONFIG_PATH="$qa/config.json"
+          export OPENCLAW_GATEWAY_TOKEN="$(openssl rand -hex 32)"
+          mkdir -p "$HOME" "$OPENCLAW_STATE_DIR" "$qa/site"
+          printf '%s\n' '<title>OpenClaw QA</title><h1>OPENCLAW_LOCAL_FIXTURE_OK</h1>' > "$qa/site/index.html"
+          cat > "$OPENCLAW_CONFIG_PATH" <<'JSON'
+          {
+            "gateway": {"mode": "local", "bind": "loopback", "port": 18793, "auth": {"mode": "token"}},
+            "agents": {"defaults": {"sandbox": {"mode": "all", "scope": "session", "workspaceAccess": "none"}}},
+            "tools": {"allow": ["browser"], "deny": ["exec", "process", "read", "write", "edit", "apply_patch", "web_fetch", "web_search", "message"]},
+            "browser": {
+              "enabled": true, "defaultProfile": "qa", "noSandbox": false,
+              "ssrfPolicy": {"dangerouslyAllowPrivateNetwork": false, "allowedHostnames": ["127.0.0.1"]},
+              "profiles": {"qa": {"cdpUrl": "http://127.0.0.1:18792", "attachOnly": true, "color": "#223344"}}
+            }
+          }
+          JSON
+          browser="$(command -v google-chrome || command -v chromium || true)"
+          test -n "$browser"
+          "$browser" --version
+          "$browser" --headless --no-first-run --disable-background-networking --disable-sync \
+            --disable-extensions --disable-component-update --disable-default-apps \
+            --remote-debugging-address=127.0.0.1 --remote-debugging-port=18792 \
+            --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE localhost' \
+            --user-data-dir="$qa/profile" chrome://sandbox/ > "$qa/chrome.log" 2>&1 &
+          children+=("$!")
+          for x in {1..15}; do
+            if curl -fsS --noproxy '*' http://127.0.0.1:18792/json/list >/dev/null 2>&1; then break; fi
+            sleep 1
           done
-          docker pull --platform linux/amd64 "$image"
-          docker run --rm --pull=never --network=none --read-only \
-            --user=1000:1000 --cap-drop=ALL --security-opt=no-new-privileges --security-opt="seccomp=$profile" \
-            --pids-limit=256 --memory=1g --shm-size=256m \
-            --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m \
-            --env HOME=/tmp --entrypoint /bin/sh "$image" -eu -c '
-              test "$(id -u)" = 1000
-              test ! -S /var/run/docker.sock
-              grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status
-              grep -Eq "^Seccomp:[[:space:]]+2$" /proc/self/status
-              grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status
-              set -- /sys/class/net/*
-              test "$#" = 1
-              test "$1" = /sys/class/net/lo
-              bin="$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)"
-              if [ -z "$bin" ]; then
-                bin="$(find /ms-playwright /opt /home/node/.cache -type f -name chrome 2>/dev/null | head -1)"
-              fi
-              test -n "$bin" && test -x "$bin"
-              "$bin" --version
-              mkdir -p /tmp/fixture
-              printf "%s\n" "<title>LOCAL_CHROMIUM_FIXTURE</title><p>Offline test</p>" > /tmp/fixture/index.html
-              timeout 30 "$bin" --headless --no-first-run --disable-background-networking --disable-sync \
-                --user-data-dir=/tmp/fixture/profile --dump-dom file:///tmp/fixture/index.html > /tmp/fixture/result
-              grep -q "<title>LOCAL_CHROMIUM_FIXTURE</title>" /tmp/fixture/result
-              echo CHROMIUM_LOCAL_FIXTURE_OK
-              timeout 30 "$bin" --headless --no-first-run --disable-background-networking --disable-sync \
-                --user-data-dir=/tmp/fixture/sandbox-profile --dump-dom chrome://sandbox > /tmp/fixture/sandbox
-              tr "\n" " " < /tmp/fixture/sandbox | grep -Eiq "(Namespace Sandbox|PID namespaces)</td>[[:space:]]*<td[^>]*>[[:space:]]*Yes"
-              tr "\n" " " < /tmp/fixture/sandbox | grep -Eiq "Seccomp-BPF sandbox</td>[[:space:]]*<td[^>]*>[[:space:]]*Yes"
-              echo CHROMIUM_NAMESPACE_AND_SECCOMP_SANDBOX_OK
-            '
+          if ! curl -fsS --noproxy '*' http://127.0.0.1:18792/json/list > /dev/null; then
+            grep -Ei 'sandbox|zygote|fatal|permission denied' "$qa/chrome.log" | head -8 || true
+            exit 21
+          fi
+          ss -Hltn 'sport = :18792' | awk '{print $4}' | grep -Fxq '127.0.0.1:18792'
+          test "$(ss -Hltn 'sport = :18792' | wc -l)" = 1
+          node --input-type=module <<'JS'
+          const tabs = await (await fetch("http://127.0.0.1:18792/json/list")).json();
+          const tab = tabs.find(t => t.url.startsWith("chrome://sandbox"));
+          if (!tab) throw new Error("Missing browser sandbox status tab");
+          const u = new URL(tab.webSocketDebuggerUrl);
+          if (u.protocol !== "ws:" || u.hostname !== "127.0.0.1" || u.port !== "18792") throw new Error("Non-local CDP URL");
+          const socket = new WebSocket(u);
+          const timeout = setTimeout(() => { console.error("Browser sandbox evidence timed out"); process.exit(22); }, 10000);
+          socket.addEventListener("open", () => socket.send(JSON.stringify({id:1,method:"Runtime.evaluate",params:{expression:"document.body.innerText",returnByValue:true}})), {once:true});
+          socket.addEventListener("message", ev => {
+            const m = JSON.parse(ev.data);
+            if (m.id !== 1) return;
+            const s = m.result?.result?.value ?? "";
+            const ns = /(?:Namespace Sandbox|PID namespaces)\s+Yes\b/i.test(s);
+            const sc = /Seccomp-BPF sandbox\s+Yes\b/i.test(s);
+            console.log("Chromium sandbox namespace=" + ns + " seccomp=" + sc);
+            clearTimeout(timeout);
+            socket.close();
+            if (!(ns && sc)) process.exitCode = 23;
+          });
+          JS
+          python3 -m http.server 18791 --bind 127.0.0.1 --directory "$qa/site" > "$qa/fixture.log" 2>&1 &
+          children+=("$!")
+          npm install --prefix "$qa/app" --ignore-scripts --no-fund --no-audit --loglevel=error --fetch-retries=1 openclaw@2026.12.13
+          cli="$qa/app/node_modules/.bin/openclaw"
+          test -x "$cli"
+          "$cli" --version
+          "$cli" gateway --bind loopback --port 18793 > "$qa/gateway.log" 2>&1 &
+          children+=("$!")
+          for x in {1..30}; do
+            if curl -fsS --noproxy '*' http://127.0.0.1:18793/healthz >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          if ! curl -fsS --noproxy '*' http://127.0.0.1:18793/healthz >/dev/null; then
+            sed -E "s/$OPENCLAW_GATEWAY_TOKEN/[redacted]/g" "$qa/gateway.log" | tail -14
+            exit 24
+          fi
+          ss -Hltn 'sport = :18793' | awk '{print $4}' | grep -Fxq '127.0.0.1:18793'
+          "$cli" browser --browser-profile qa open http://127.0.0.1:18791/
+          "$cli" browser --browser-profile qa snapshot --format aria > "$qa/snapshot"
+          grep -Fq OPENCLAW_LOCAL_FIXTURE_OK "$qa/snapshot"
+          echo OPENCLAW_ATTACH_LOCAL_FIXTURE_OK
