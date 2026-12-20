@@ -36,7 +36,7 @@ jobs:
           {
             "gateway": {"mode": "local", "bind": "loopback", "port": 18793, "auth": {"mode": "token"}},
             "models": {"mode":"replace","providers":{"localfixture":{"baseUrl":"http://127.0.0.1:18794/v1","apiKey":"fixture-not-a-secret","api":"openai-completions","models":[{"id":"fixture","name":"Fixture","input":["text"],"contextWindow":32000,"maxTokens":2048}]}}},
-            "agents": {"defaults": {"model":{"primary":"localfixture/fixture"},"sandbox": {"mode": "all", "scope": "session", "workspaceAccess": "none"}}},
+            "agents": {"defaults": {"model":{"primary":"localfixture/fixture"},"sandbox": {"mode": "all", "scope": "session", "workspaceAccess": "none", "browser": {"enabled":false,"allowHostControl":true}}}},
             "tools": {"toolSearch": false, "sandbox":{"tools":{"allow":["browser"],"deny":["exec","process","read","write","edit","apply_patch","message"]}}, "allow": ["browser"], "deny": ["exec", "process", "read", "write", "edit", "apply_patch", "web_fetch", "web_search", "message"]},
             "browser": {
               "enabled": true, "defaultProfile": "qa", "noSandbox": false,
@@ -120,12 +120,23 @@ jobs:
                       self.send_error(422, "Unexpected model or tool surface"); return
                   receipt.write_text("browser\n")
                   result = {"id":"fixture","object":"chat.completion.chunk","created":1,"model":"fixture"}
-                  chunks = [{"role":"assistant","content":"DOT_FIXTURE_REPLY: OPENCLAW_AGENT_TOOL_SURFACE_OK"},{}]
+                  tool_result = [str(m.get("content")) for m in data["messages"] if m.get("role") == "tool"]
+                  if not tool_result:
+                      tab = (receipt.parent / "qa-tab-id").read_text().strip()
+                      args = json.dumps({"action":"snapshot","target":"host","profile":"qa","targetId":tab,"refs":"aria"})
+                      call = {"index":0,"id":"call_qa_browser","type":"function","function":{"name":"browser","arguments":args}}
+                      delta, reason = {"role":"assistant","tool_calls":[call]}, "tool_calls"
+                  elif len(tool_result) == 1 and "OPENCLAW_LOCAL_FIXTURE_OK" in tool_result[0]:
+                      (receipt.parent / "browser-receipt").write_text("exactly one expected snapshot\n")
+                      delta, reason = {"role":"assistant","content":"DOT_FIXTURE_REPLY: OPENCLAW_AGENT_TOOL_SURFACE_OK"}, "stop"
+                  else:
+                      print("QA browser-result failure: count=" + str(len(tool_result)), flush=True)
+                      self.send_error(422, "Unexpected browser result"); return
                   self.send_response(200)
                   self.send_header("Content-Type","text/event-stream")
                   self.end_headers()
-                  for i, delta in enumerate(chunks):
-                      result["choices"] = [{"index":0,"delta":delta,"finish_reason":None if i == 0 else "stop"}]
+                  for chunk, finish in [(delta,None),({},reason)]:
+                      result["choices"] = [{"index":0,"delta":chunk,"finish_reason":finish}]
                       self.wfile.write(("data: "+json.dumps(result)+"\n\n").encode())
                   self.wfile.write(b"data: [DONE]\n\n")
           HTTPServer(("127.0.0.1",18794), Handler).serve_forever()
@@ -148,6 +159,7 @@ jobs:
           "$cli" browser --browser-profile qa snapshot --format aria > "$qa/snapshot"
           grep -Fq OPENCLAW_LOCAL_FIXTURE_OK "$qa/snapshot"
           echo OPENCLAW_ATTACH_LOCAL_FIXTURE_OK
+          curl -fsS --noproxy '*' http://127.0.0.1:18792/json/list | python3 -c 'import json,sys; items=[x["id"] for x in json.load(sys.stdin) if x.get("url")=="http://127.0.0.1:18791/"]; assert len(items)==1; print(items[0])' > "$qa/qa-tab-id"
           node --input-type=module <<'JS'
           const uri = "http://127.0.0.1:18793/tools/invoke";
           const payload = (tool, args) => JSON.stringify({tool, args, sessionKey:"agent:main:main"});
@@ -192,11 +204,13 @@ jobs:
           done
           ss -Hltn 'sport = :18795' | awk '{print $4}' | grep -Fxq '127.0.0.1:18795'
           if ! timeout 70 "$cli" agent --agent main --message "OPENCLAW_WA_FAKE_INBOUND: Please check the local page and reply to DOT_FIXTURE." --json > "$qa/agent.json"; then
-            grep -F "QA tool catalogue:" "$qa/model.log" || true
+            grep -E "QA tool catalogue:|QA browser-result failure:" "$qa/model.log" || true
             exit 27
           fi
           grep -Fxq browser "$qa/agent-tool-surface"
           grep -Fq OPENCLAW_AGENT_TOOL_SURFACE_OK "$qa/agent.json"
+          grep -Fxq "exactly one expected snapshot" "$qa/browser-receipt"
+          echo OPENCLAW_AGENT_BROWSER_SNAPSHOT_CONFIRMED
           echo OPENCLAW_AGENT_BROWSER_ONLY_CONFIRMED
           python3 - "$qa/agent.json" "$qa/dot-payload.json" <<'PY'
           import json, pathlib, sys
