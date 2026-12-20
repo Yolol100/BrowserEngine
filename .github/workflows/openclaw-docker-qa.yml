@@ -116,11 +116,11 @@ jobs:
                   data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                   names = sorted(t.get("function", {}).get("name", "") for t in data.get("tools", []))
                   print("QA tool catalogue: " + json.dumps(names), flush=True)
-                  if data.get("model") != "fixture" or names != ["browser"]:
+                  if data.get("model") != "fixture" or names != ["browser"] or "OPENCLAW_WA_FAKE_INBOUND" not in json.dumps(data.get("messages", [])):
                       self.send_error(422, "Unexpected model or tool surface"); return
                   receipt.write_text("browser\n")
                   result = {"id":"fixture","object":"chat.completion.chunk","created":1,"model":"fixture"}
-                  chunks = [{"role":"assistant","content":"OPENCLAW_AGENT_TOOL_SURFACE_OK"},{}]
+                  chunks = [{"role":"assistant","content":"DOT_FIXTURE_REPLY: OPENCLAW_AGENT_TOOL_SURFACE_OK"},{}]
                   self.send_response(200)
                   self.send_header("Content-Type","text/event-stream")
                   self.end_headers()
@@ -170,10 +170,52 @@ jobs:
           test -f "$builder"
           bash "$builder"
           docker image inspect openclaw-sandbox:trixie-slim --format '{{.Id}}'
-          if ! timeout 70 "$cli" agent --agent main --message "Report only the fixture acknowledgement." --json > "$qa/agent.json"; then
+          cat > "$qa/dot-fixture.py" <<'PY'
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          import json, pathlib, sys
+          receipts = pathlib.Path(sys.argv[1])
+          class Handler(BaseHTTPRequestHandler):
+              def log_message(self, *_): pass
+              def do_POST(self):
+                  data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                  if self.path != "/dot-fixture" or data != {"fixture":"OPENCLAW_WA_FAKE_INBOUND","to":"DOT_FIXTURE","text":"DOT_FIXTURE_REPLY: OPENCLAW_AGENT_TOOL_SURFACE_OK"}:
+                      self.send_error(422, "Unexpected fake Dot receipt"); return
+                  with receipts.open("a") as f: f.write(json.dumps(data) + "\\n")
+                  self.send_response(204); self.end_headers()
+          HTTPServer(("127.0.0.1", 18795), Handler).serve_forever()
+          PY
+          python3 "$qa/dot-fixture.py" "$qa/dot.receipts" > "$qa/dot.log" 2>&1 &
+          children+=("$!")
+          for x in {1..10}; do
+            if curl -sS --noproxy '*' -o /dev/null http://127.0.0.1:18795/; then break; fi
+            sleep 1
+          done
+          ss -Hltn 'sport = :18795' | awk '{print $4}' | grep -Fxq '127.0.0.1:18795'
+          if ! timeout 70 "$cli" agent --agent main --message "OPENCLAW_WA_FAKE_INBOUND: Please check the local page and reply to DOT_FIXTURE." --json > "$qa/agent.json"; then
             grep -F "QA tool catalogue:" "$qa/model.log" || true
             exit 27
           fi
           grep -Fxq browser "$qa/agent-tool-surface"
           grep -Fq OPENCLAW_AGENT_TOOL_SURFACE_OK "$qa/agent.json"
           echo OPENCLAW_AGENT_BROWSER_ONLY_CONFIRMED
+          python3 - "$qa/agent.json" "$qa/dot-payload.json" <<'PY'
+          import json, pathlib, sys
+          data = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          def strings(x):
+              if isinstance(x, str): yield x
+              elif isinstance(x, dict):
+                  for v in x.values(): yield from strings(v)
+              elif isinstance(x, list):
+                  for v in x: yield from strings(v)
+          text = "\\n".join(strings(data))
+          marker = "DOT_FIXTURE_REPLY: OPENCLAW_AGENT_TOOL_SURFACE_OK"
+          if marker not in text: raise SystemExit("missing fixture reply in OpenClaw output")
+          pathlib.Path(sys.argv[2]).write_text(json.dumps({"fixture":"OPENCLAW_WA_FAKE_INBOUND","to":"DOT_FIXTURE","text":marker}))
+          PY
+          curl -fsS --noproxy '*' -X POST http://127.0.0.1:18795/dot-fixture -H 'Content-Type: application/json' --data-binary @"$qa/dot-payload.json" -o /dev/null -w '%{http_code}' | grep -Fxq 204
+          python3 - "$qa/dot.receipts" <<'PY'
+          import json, pathlib, sys
+          rows = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line]
+          if len(rows) != 1 or rows[0].get("to") != "DOT_FIXTURE": raise SystemExit("expected exactly one local fake Dot receipt")
+          print("OPENCLAW_FAKE_MESSAGE_FLOW_OK")
+          PY
