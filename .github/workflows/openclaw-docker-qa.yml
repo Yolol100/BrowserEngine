@@ -180,7 +180,7 @@ jobs:
                   data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                   if self.path != "/dot-fixture" or data != {"fixture":"OPENCLAW_WA_FAKE_INBOUND","to":"DOT_FIXTURE","text":"DOT_FIXTURE_REPLY: OPENCLAW_AGENT_TOOL_SURFACE_OK"}:
                       self.send_error(422, "Unexpected fake Dot receipt"); return
-                  with receipts.open("a") as f: f.write(json.dumps(data) + "\\n")
+                  with receipts.open("a") as f: f.write(json.dumps(data) + "\n")
                   self.send_response(204); self.end_headers()
           HTTPServer(("127.0.0.1", 18795), Handler).serve_forever()
           PY
