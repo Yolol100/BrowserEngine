@@ -9,6 +9,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 9
     steps:
+      - name: Use the supported Node release
+        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '24.16.0'
+          package-manager-cache: false
       - name: Prove browser sandbox and a local OpenClaw read
         shell: bash
         run: |
