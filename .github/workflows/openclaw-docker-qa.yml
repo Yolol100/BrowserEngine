@@ -12,7 +12,7 @@ jobs:
       - name: Use the supported Node release
         uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
         with:
-          node-version: '24.16.0'
+          node-version: '24.22.1'
           package-manager-cache: false
       - name: Prove browser sandbox and a local OpenClaw read
         shell: bash
@@ -50,7 +50,7 @@ jobs:
           "$browser" --headless --no-first-run --disable-background-networking --disable-sync \
             --disable-extensions --disable-component-update --disable-default-apps \
             --remote-debugging-address=127.0.0.1 --remote-debugging-port=18792 \
-            --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE localhost' \
+            --host-resolver-rules='EXCLUDE 127.0.0.1, EXCLUDE localhost, MAP * ~NOTFOUND' \
             --user-data-dir="$qa/profile" chrome://sandbox/ > "$qa/chrome.log" 2>&1 &
           children+=("$!")
           for x in {1..15}; do
@@ -114,6 +114,7 @@ jobs:
             exit 24
           fi
           ss -Hltn 'sport = :18793' | awk '{print $4}' | grep -Fxq '127.0.0.1:18793'
+          curl -fsS --noproxy '*' http://127.0.0.1:18791/ | grep -Fq OPENCLAW_LOCAL_FIXTURE_OK
           "$cli" browser --browser-profile qa open http://127.0.0.1:18791/
           "$cli" browser --browser-profile qa snapshot --format aria > "$qa/snapshot"
           grep -Fq OPENCLAW_LOCAL_FIXTURE_OK "$qa/snapshot"
