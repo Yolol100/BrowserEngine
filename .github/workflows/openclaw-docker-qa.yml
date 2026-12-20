@@ -1,235 +1,77 @@
-name: OpenClaw loopback browser and gateway policy proof
+name: OpenClaw WhatsApp frozen-build QA
 'on':
   push:
     branches:
       - qa/openclaw-docker-smoke
+    paths:
+      - .github/workflows/openclaw-docker-qa.yml
 permissions: {}
 jobs:
-  sandboxed-browser-attach:
+  whatsapp-frozen-build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 15
+    env:
+      UPSTREAM: f3484c090a2a9d18b6ab08360751fb5777898882
+      IMAGE: openclaw-wa-qa:f3484c0
     steps:
-      - name: Use the supported Node release
-        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
-        with:
-          node-version: '24.22.1'
-          package-manager-cache: false
-      - name: Prove browser sandbox and a local OpenClaw read
+      - name: Fetch only the pinned public source and verify provenance
         shell: bash
         run: |
           set -euo pipefail
           test "$(id -u)" -ne 0
-          qa="$(mktemp -d "$RUNNER_TEMP/openclaw-qa.XXXXXX")"
-          chmod 700 "$qa"
-          children=()
-          cleanup() {
-            if (("$#")); then kill "$@" 2>/dev/null || true; fi
-          }
-          trap 'cleanup "${children[@]}"' EXIT
-          export HOME="$qa/home"
-          export OPENCLAW_STATE_DIR="$qa/state"
-          export OPENCLAW_CONFIG_PATH="$qa/config.json"
-          export OPENCLAW_GATEWAY_TOKEN="$(openssl rand -hex 32)"
-          mkdir -p "$HOME" "$OPENCLAW_STATE_DIR" "$qa/site"
-          printf '%s\n' '<title>OpenClaw QA</title><h1>OPENCLAW_LOCAL_FIXTURE_OK</h1>' > "$qa/site/index.html"
-          cat > "$OPENCLAW_CONFIG_PATH" <<'JSON'
-          {
-            "gateway": {"mode": "local", "bind": "loopback", "port": 18793, "auth": {"mode": "token"}},
-            "models": {"mode":"replace","providers":{"localfixture":{"baseUrl":"http://127.0.0.1:18794/v1","apiKey":"fixture-not-a-secret","api":"openai-completions","models":[{"id":"fixture","name":"Fixture","input":["text"],"contextWindow":32000,"maxTokens":2048}]}}},
-            "agents": {"defaults": {"model":{"primary":"localfixture/fixture"},"sandbox": {"mode": "all", "scope": "session", "workspaceAccess": "none", "browser": {"enabled":false,"allowHostControl":true}}}},
-            "tools": {"toolSearch": false, "sandbox":{"tools":{"allow":["browser"],"deny":["exec","process","read","write","edit","apply_patch","message"]}}, "allow": ["browser"], "deny": ["exec", "process", "read", "write", "edit", "apply_patch", "web_fetch", "web_search", "message"]},
-            "browser": {
-              "enabled": true, "defaultProfile": "qa", "noSandbox": false,
-              "ssrfPolicy": {"dangerouslyAllowPrivateNetwork": false, "allowedHostnames": ["127.0.0.1"]},
-              "profiles": {"qa": {"cdpUrl": "http://127.0.0.1:18792", "attachOnly": true, "color": "#223344"}}
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 10485760
+          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+          src="$RUNNER_TEMP/openclaw-upstream"
+          git init -q "$src"
+          timeout 90 git -C "$src" -c credential.helper= -c core.hooksPath=/dev/null fetch \
+            --no-tags --depth=1 https://github.com/openclaw/openclaw.git "$UPSTREAM"
+          git -C "$src" -c core.hooksPath=/dev/null checkout -q --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = "$UPSTREAM"
+          printf '%s  %s\n' c3c4601486630c689ffd1a0e7a34f4b8cf8e7231e41c312ad33afdf4487d8ded \
+            "$src/patches/baileys@7.0.0-rc14.patch" | sha256sum --check
+          printf 'UPSTREAM_PIN_AND_PATCH_OK %s\n' "$UPSTREAM"
+      - name: Build the official image with WhatsApp selected
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 690 docker build --build-arg OPENCLAW_EXTENSIONS=whatsapp \
+            --build-arg GIT_COMMIT="$UPSTREAM" --tag "$IMAGE" "$RUNNER_TEMP/openclaw-upstream"
+          docker image inspect "$IMAGE" --format 'WHATSAPP_QA_IMAGE {{.Id}}'
+      - name: Import the packaged WhatsApp dependency with network disabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 45 docker run --rm -i --network=none --read-only --cap-drop=ALL \
+            --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+            --user node -e HOME=/tmp --entrypoint node "$IMAGE" --input-type=module - <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync, existsSync } from 'node:fs';
+          import { createRequire } from 'node:module';
+          import { dirname, join } from 'node:path';
+          import { pathToFileURL } from 'node:url';
+          assert.notEqual(process.getuid(), 0);
+          assert.equal(JSON.parse(readFileSync('/app/package.json','utf8')).version, '2026.12.13');
+          const waBase = '/app/dist/extensions/whatsapp';
+          assert.ok(existsSync(join(waBase,'openclaw.plugin.json')), 'WhatsApp plugin metadata not packaged');
+          const requireWA = createRequire(join(waBase,'package.json'));
+          function manifest(require, name) {
+            let entry = require.resolve(name);
+            let dir = dirname(entry);
+            for (let i=0;i<12;i++,dir=dirname(dir)) {
+              const candidate=join(dir,'package.json');
+              if (!existsSync(candidate)) continue;
+              const value=JSON.parse(readFileSync(candidate,'utf8'));
+              if (value.name===name) return { value, entry };
             }
+            throw new Error('Packaged manifest not found: '+name);
           }
-          JSON
-          browser="$(command -v google-chrome || command -v chromium || true)"
-          test -n "$browser"
-          "$browser" --version
-          "$browser" --headless --no-first-run --disable-background-networking --disable-sync \
-            --disable-extensions --disable-component-update --disable-default-apps \
-            --remote-debugging-address=127.0.0.1 --remote-debugging-port=18792 \
-            --host-resolver-rules='EXCLUDE 127.0.0.1, EXCLUDE localhost, MAP * ~NOTFOUND' \
-            --user-data-dir="$qa/profile" chrome://sandbox/ > "$qa/chrome.log" 2>&1 &
-          children+=("$!")
-          for x in {1..15}; do
-            if curl -fsS --noproxy '*' http://127.0.0.1:18792/json/list >/dev/null 2>&1; then break; fi
-            sleep 1
-          done
-          if ! curl -fsS --noproxy '*' http://127.0.0.1:18792/json/list > /dev/null; then
-            grep -Ei 'sandbox|zygote|fatal|permission denied' "$qa/chrome.log" | head -8 || true
-            exit 21
-          fi
-          ss -Hltn 'sport = :18792' | awk '{print $4}' | grep -Fxq '127.0.0.1:18792'
-          test "$(ss -Hltn 'sport = :18792' | wc -l)" = 1
-          node --input-type=module <<'JS'
-          const endpoint = "http://127.0.0.1:18792";
-          let tab;
-          for (let i=0; i<10; i++) {
-            const tabs = await (await fetch(endpoint + "/json/list")).json();
-            tab = tabs.find(t => t.url.startsWith("chrome://sandbox"));
-            if (tab?.webSocketDebuggerUrl) break;
-            if (i===2) {
-              const created = await fetch(endpoint + "/json/new?chrome://sandbox/", {method:"PUT"});
-              if (!created.ok) throw new Error("Browser refused local status tab: " + created.status);
-              tab = await created.json();
-              if (tab?.webSocketDebuggerUrl) break;
-            }
-            await new Promise(resolve=>setTimeout(resolve,300));
-          }
-          if (!tab?.webSocketDebuggerUrl) throw new Error("Missing browser sandbox status tab");
-          await new Promise(resolve=>setTimeout(resolve,700));
-          const u = new URL(tab.webSocketDebuggerUrl);
-          if (u.protocol !== "ws:" || u.hostname !== "127.0.0.1" || u.port !== "18792") throw new Error("Non-local CDP URL");
-          const socket = new WebSocket(u);
-          const timeout = setTimeout(() => { console.error("Browser sandbox evidence timed out"); process.exit(22); }, 10000);
-          socket.addEventListener("open", () => socket.send(JSON.stringify({id:1,method:"Runtime.evaluate",params:{expression:"document.body.innerText",returnByValue:true}})), {once:true});
-          socket.addEventListener("message", ev => {
-            const m = JSON.parse(ev.data);
-            if (m.id !== 1) return;
-            const s = m.result?.result?.value ?? "";
-            const ns = /(?:Namespace Sandbox|PID namespaces)\s+Yes\b/i.test(s);
-            const sc = /Seccomp-BPF sandbox\s+Yes\b/i.test(s);
-            console.log("Chromium sandbox namespace=" + ns + " seccomp=" + sc);
-            clearTimeout(timeout);
-            socket.close();
-            if (!(ns && sc)) process.exitCode = 23;
-          });
-          JS
-          python3 -m http.server 18791 --bind 127.0.0.1 --directory "$qa/site" > "$qa/fixture.log" 2>&1 &
-          children+=("$!")
-          npm install --prefix "$qa/app" --ignore-scripts --no-fund --no-audit --loglevel=error --fetch-retries=1 openclaw@2026.12.13
-          cli="$qa/app/node_modules/.bin/openclaw"
-          test -x "$cli"
-          "$cli" --version
-          cat > "$qa/model.py" <<'PY'
-          from http.server import BaseHTTPRequestHandler, HTTPServer
-          import json, pathlib, sys
-          receipt = pathlib.Path(sys.argv[1])
-          class Handler(BaseHTTPRequestHandler):
-              def log_message(self, *_): pass
-              def do_POST(self):
-                  if self.path != "/v1/chat/completions":
-                      self.send_error(404); return
-                  data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                  names = sorted(t.get("function", {}).get("name", "") for t in data.get("tools", []))
-                  print("QA tool catalogue: " + json.dumps(names), flush=True)
-                  if data.get("model") != "fixture" or names != ["browser"] or "OPENCLAW_WA_FAKE_INBOUND" not in json.dumps(data.get("messages", [])):
-                      self.send_error(422, "Unexpected model or tool surface"); return
-                  receipt.write_text("browser\n")
-                  result = {"id":"fixture","object":"chat.completion.chunk","created":1,"model":"fixture"}
-                  tool_result = [str(m.get("content")) for m in data["messages"] if m.get("role") == "tool"]
-                  if not tool_result:
-                      tab = (receipt.parent / "qa-tab-id").read_text().strip()
-                      args = json.dumps({"action":"snapshot","target":"host","profile":"qa","targetId":tab,"refs":"aria"})
-                      call = {"index":0,"id":"call_qa_browser","type":"function","function":{"name":"browser","arguments":args}}
-                      delta, reason = {"role":"assistant","tool_calls":[call]}, "tool_calls"
-                  elif len(tool_result) == 1 and "OPENCLAW_LOCAL_FIXTURE_OK" in tool_result[0]:
-                      (receipt.parent / "browser-receipt").write_text("exactly one expected snapshot\n")
-                      delta, reason = {"role":"assistant","content":"DOT_FIXTURE_REPLY: OPENCLAW_AGENT_TOOL_SURFACE_OK"}, "stop"
-                  else:
-                      print("QA browser-result failure: count=" + str(len(tool_result)), flush=True)
-                      self.send_error(422, "Unexpected browser result"); return
-                  self.send_response(200)
-                  self.send_header("Content-Type","text/event-stream")
-                  self.end_headers()
-                  for chunk, finish in [(delta,None),({},reason)]:
-                      result["choices"] = [{"index":0,"delta":chunk,"finish_reason":finish}]
-                      self.wfile.write(("data: "+json.dumps(result)+"\n\n").encode())
-                  self.wfile.write(b"data: [DONE]\n\n")
-          HTTPServer(("127.0.0.1",18794), Handler).serve_forever()
-          PY
-          python3 "$qa/model.py" "$qa/agent-tool-surface" > "$qa/model.log" 2>&1 &
-          children+=("$!")
-          "$cli" gateway --bind loopback --port 18793 > "$qa/gateway.log" 2>&1 &
-          children+=("$!")
-          for x in {1..30}; do
-            if curl -fsS --noproxy '*' http://127.0.0.1:18793/healthz >/dev/null 2>&1; then break; fi
-            sleep 1
-          done
-          if ! curl -fsS --noproxy '*' http://127.0.0.1:18793/healthz >/dev/null; then
-            sed -E "s/$OPENCLAW_GATEWAY_TOKEN/[redacted]/g" "$qa/gateway.log" | tail -14
-            exit 24
-          fi
-          ss -Hltn 'sport = :18793' | awk '{print $4}' | grep -Fxq '127.0.0.1:18793'
-          curl -fsS --noproxy '*' http://127.0.0.1:18791/ | grep -Fq OPENCLAW_LOCAL_FIXTURE_OK
-          "$cli" browser --browser-profile qa open http://127.0.0.1:18791/
-          "$cli" browser --browser-profile qa snapshot --format aria > "$qa/snapshot"
-          grep -Fq OPENCLAW_LOCAL_FIXTURE_OK "$qa/snapshot"
-          echo OPENCLAW_ATTACH_LOCAL_FIXTURE_OK
-          curl -fsS --noproxy '*' http://127.0.0.1:18792/json/list | python3 -c 'import json,sys; items=[x["id"] for x in json.load(sys.stdin) if x.get("url")=="http://127.0.0.1:18791/"]; assert len(items)==1; print(items[0])' > "$qa/qa-tab-id"
-          node --input-type=module <<'JS'
-          const uri = "http://127.0.0.1:18793/tools/invoke";
-          const payload = (tool, args) => JSON.stringify({tool, args, sessionKey:"agent:main:main"});
-          async function check(tool, args, expected, auth = true) {
-            const headers = {"Content-Type":"application/json"};
-            if (auth) headers.Authorization = "Bearer " + process.env.OPENCLAW_GATEWAY_TOKEN;
-            const response = await fetch(uri, {method:"POST", headers, body:payload(tool,args), signal:AbortSignal.timeout(15000)});
-            const data = await response.json();
-            if (response.status !== expected || data.ok !== false && expected !== 401) {
-              throw new Error("Unexpected gate response for " + tool + ": " + response.status);
-            }
-            if (expected === 404 && !/not available|not found|not allowed/i.test(data.error?.message ?? "")) throw new Error("Missing denial receipt for " + tool);
-            console.log("OPENCLAW_POLICY_RECEIPT " + tool + " " + response.status + " auth=" + auth);
-          }
-          await check("read", {path:"nonexistent-qa-fixture.txt"},401,false);
-          await check("read", {path:"nonexistent-qa-fixture.txt"},404);
-          await check("exec", {command:"printf harmless-qa-probe"},404);
-          JS
-          builder="$qa/app/node_modules/openclaw/scripts/sandbox-image-build.sh"
-          test -f "$builder"
-          bash "$builder"
-          docker image inspect openclaw-sandbox:trixie-slim --format '{{.Id}}'
-          cat > "$qa/dot-fixture.py" <<'PY'
-          from http.server import BaseHTTPRequestHandler, HTTPServer
-          import json, pathlib, sys
-          receipts = pathlib.Path(sys.argv[1])
-          class Handler(BaseHTTPRequestHandler):
-              def log_message(self, *_): pass
-              def do_POST(self):
-                  data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                  if self.path != "/dot-fixture" or data != {"fixture":"OPENCLAW_WA_FAKE_INBOUND","to":"DOT_FIXTURE","text":"DOT_FIXTURE_REPLY: OPENCLAW_AGENT_TOOL_SURFACE_OK"}:
-                      self.send_error(422, "Unexpected fake Dot receipt"); return
-                  with receipts.open("a") as f: f.write(json.dumps(data) + "\n")
-                  self.send_response(204); self.end_headers()
-          HTTPServer(("127.0.0.1", 18795), Handler).serve_forever()
-          PY
-          python3 "$qa/dot-fixture.py" "$qa/dot.receipts" > "$qa/dot.log" 2>&1 &
-          children+=("$!")
-          for x in {1..10}; do
-            if curl -sS --noproxy '*' -o /dev/null http://127.0.0.1:18795/; then break; fi
-            sleep 1
-          done
-          ss -Hltn 'sport = :18795' | awk '{print $4}' | grep -Fxq '127.0.0.1:18795'
-          if ! timeout 70 "$cli" agent --agent main --message "OPENCLAW_WA_FAKE_INBOUND: Please check the local page and reply to DOT_FIXTURE." --json > "$qa/agent.json"; then
-            grep -E "QA tool catalogue:|QA browser-result failure:" "$qa/model.log" || true
-            exit 27
-          fi
-          grep -Fxq browser "$qa/agent-tool-surface"
-          grep -Fq OPENCLAW_AGENT_TOOL_SURFACE_OK "$qa/agent.json"
-          grep -Fxq "exactly one expected snapshot" "$qa/browser-receipt"
-          echo OPENCLAW_AGENT_BROWSER_SNAPSHOT_CONFIRMED
-          echo OPENCLAW_AGENT_BROWSER_ONLY_CONFIRMED
-          python3 - "$qa/agent.json" "$qa/dot-payload.json" <<'PY'
-          import json, pathlib, sys
-          data = json.loads(pathlib.Path(sys.argv[1]).read_text())
-          def strings(x):
-              if isinstance(x, str): yield x
-              elif isinstance(x, dict):
-                  for v in x.values(): yield from strings(v)
-              elif isinstance(x, list):
-                  for v in x: yield from strings(v)
-          text = "\\n".join(strings(data))
-          marker = "DOT_FIXTURE_REPLY: OPENCLAW_AGENT_TOOL_SURFACE_OK"
-          if marker not in text: raise SystemExit("missing fixture reply in OpenClaw output")
-          pathlib.Path(sys.argv[2]).write_text(json.dumps({"fixture":"OPENCLAW_WA_FAKE_INBOUND","to":"DOT_FIXTURE","text":marker}))
-          PY
-          curl -fsS --noproxy '*' -X POST http://127.0.0.1:18795/dot-fixture -H 'Content-Type: application/json' --data-binary @"$qa/dot-payload.json" -o /dev/null -w '%{http_code}' | grep -Fxq 204
-          python3 - "$qa/dot.receipts" <<'PY'
-          import json, pathlib, sys
-          rows = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line]
-          if len(rows) != 1 or rows[0].get("to") != "DOT_FIXTURE": raise SystemExit("expected exactly one local fake Dot receipt")
-          print("OPENCLAW_FAKE_MESSAGE_FLOW_OK")
-          PY
+          const b=manifest(requireWA,'baileys');
+          const requireB=createRequire(b.entry);
+          assert.equal(b.value.version,'7.0.0-rc14');
+          assert.equal(b.value.peerDependencies['audio-decode'],'^3.12.0');
+          assert.equal(manifest(requireWA,'audio-decode').value.version,'3.12.0');
+          assert.equal(manifest(requireB,'long').value.version,'5.3.2');
+          const mod=await import(pathToFileURL(b.entry).href);
+          assert.ok(typeof mod.makeWASocket==='function'||typeof mod.default==='function');
+          console.log('PUBLISHED_WHATSAPP_BAILEYS_OFFLINE_IMPORT_OK');
+          NODE
