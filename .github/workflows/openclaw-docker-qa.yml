@@ -1,22 +1,49 @@
-name: Docker isolation smoke
+name: Chromium sandbox smoke
 'on':
   push:
     branches:
       - qa/openclaw-docker-smoke
 permissions: {}
 jobs:
-  docker-smoke:
+  chromium-sandbox:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 9
     steps:
-      - name: Verify Docker on the GitHub-hosted VM
+      - name: Run one local browser fixture without accounts
         shell: bash
         run: |
           set -euo pipefail
+          image=ghcr.io/openclaw/openclaw@sha256:a503031df156d41c8931199aacaefe4ea6661936c0dd6c1ba609b2b1f783e0c8
           docker version --format 'Docker daemon {{.Server.Version}}'
-          docker pull docker.io/library/busybox:1.37
-          image="$(docker image inspect --format '{{index .RepoDigests 0}}' docker.io/library/busybox:1.37)"
-          [[ "$image" =~ ^(docker\.io/library/)?busybox@sha256:[a-f0-9]{64}$ ]]
-          result="$(docker run --rm --pull=never --network=none --read-only --user=65534:65534 --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=32 --memory=64m "$image" sh -ceu 'test "$(id -u)" = 65534; set -- /sys/class/net/*; test "$#" = 1; test "$1" = /sys/class/net/lo; echo DOCKER_FIXTURE_OK')"
-          test "$result" = DOCKER_FIXTURE_OK
-          printf 'Docker isolation fixture: %s (%s)\n' "$result" "$image"
+          docker pull --platform linux/amd64 "$image"
+          docker run --rm --pull=never --network=none --read-only \
+            --user=1000:1000 --cap-drop=ALL --security-opt=no-new-privileges \
+            --pids-limit=256 --memory=1g --shm-size=256m \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m \
+            --env HOME=/tmp --entrypoint /bin/sh "$image" -eu -c '
+              test "$(id -u)" = 1000
+              test ! -S /var/run/docker.sock
+              grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status
+              grep -Eq "^Seccomp:[[:space:]]+2$" /proc/self/status
+              grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status
+              set -- /sys/class/net/*
+              test "$#" = 1
+              test "$1" = /sys/class/net/lo
+              bin="$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)"
+              if [ -z "$bin" ]; then
+                bin="$(find /ms-playwright /opt /home/node/.cache -type f -name chrome 2>/dev/null | head -1)"
+              fi
+              test -n "$bin" && test -x "$bin"
+              "$bin" --version
+              mkdir -p /tmp/fixture
+              printf "%s\n" "<title>LOCAL_CHROMIUM_FIXTURE</title><p>Offline test</p>" > /tmp/fixture/index.html
+              timeout 30 "$bin" --headless --no-first-run --disable-background-networking --disable-sync \
+                --user-data-dir=/tmp/fixture/profile --dump-dom file:///tmp/fixture/index.html > /tmp/fixture/result
+              grep -q "<title>LOCAL_CHROMIUM_FIXTURE</title>" /tmp/fixture/result
+              echo CHROMIUM_LOCAL_FIXTURE_OK
+              timeout 30 "$bin" --headless --no-first-run --disable-background-networking --disable-sync \
+                --user-data-dir=/tmp/fixture/sandbox-profile --dump-dom chrome://sandbox > /tmp/fixture/sandbox
+              grep -Eiq "Namespace Sandbox</td>[[:space:]]*<td[^>]*>Yes" /tmp/fixture/sandbox
+              grep -Eiq "Seccomp-BPF sandbox</td>[[:space:]]*<td[^>]*>Yes" /tmp/fixture/sandbox
+              echo CHROMIUM_NAMESPACE_AND_SECCOMP_SANDBOX_OK
+            '
