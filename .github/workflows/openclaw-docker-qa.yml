@@ -1,4 +1,4 @@
-name: OpenClaw loopback browser proof
+name: OpenClaw loopback browser and gateway policy proof
 'on':
   push:
     branches:
@@ -119,3 +119,21 @@ jobs:
           "$cli" browser --browser-profile qa snapshot --format aria > "$qa/snapshot"
           grep -Fq OPENCLAW_LOCAL_FIXTURE_OK "$qa/snapshot"
           echo OPENCLAW_ATTACH_LOCAL_FIXTURE_OK
+          node --input-type=module <<'JS'
+          const uri = "http://127.0.0.1:18793/tools/invoke";
+          const payload = (tool, args) => JSON.stringify({tool, args, sessionKey:"agent:main:main"});
+          async function check(tool, args, expected, auth = true) {
+            const headers = {"Content-Type":"application/json"};
+            if (auth) headers.Authorization = "Bearer " + process.env.OPENCLAW_GATEWAY_TOKEN;
+            const response = await fetch(uri, {method:"POST", headers, body:payload(tool,args), signal:AbortSignal.timeout(15000)});
+            const data = await response.json();
+            if (response.status !== expected || data.ok !== false && expected !== 401) {
+              throw new Error("Unexpected gate response for " + tool + ": " + response.status);
+            }
+            if (expected === 404 && !/not available|not found|not allowed/i.test(data.error?.message ?? "")) throw new Error("Missing denial receipt for " + tool);
+            console.log("OPENCLAW_POLICY_RECEIPT " + tool + " " + response.status + " auth=" + auth);
+          }
+          await check("read", {path:"nonexistent-qa-fixture.txt"},401,false);
+          await check("read", {path:"nonexistent-qa-fixture.txt"},404);
+          await check("exec", {command:"printf harmless-qa-probe"},404);
+          JS
