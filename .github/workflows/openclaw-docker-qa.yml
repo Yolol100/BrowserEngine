@@ -115,6 +115,7 @@ jobs:
                       self.send_error(404); return
                   data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                   names = sorted(t.get("function", {}).get("name", "") for t in data.get("tools", []))
+                  print("QA tool catalogue: " + json.dumps(names), flush=True)
                   if data.get("model") != "fixture" or names != ["browser"]:
                       self.send_error(422, "Unexpected model or tool surface"); return
                   receipt.write_text("browser\n")
@@ -165,7 +166,14 @@ jobs:
           await check("read", {path:"nonexistent-qa-fixture.txt"},404);
           await check("exec", {command:"printf harmless-qa-probe"},404);
           JS
-          timeout 70 "$cli" agent --agent main --message "Report only the fixture acknowledgement." --json > "$qa/agent.json"
+          builder="$qa/app/node_modules/openclaw/scripts/sandbox-image-build.sh"
+          test -f "$builder"
+          bash "$builder"
+          docker image inspect openclaw-sandbox:trixie-slim --format '{{.Id}}'
+          if ! timeout 70 "$cli" agent --agent main --message "Report only the fixture acknowledgement." --json > "$qa/agent.json"; then
+            grep -F "QA tool catalogue:" "$qa/model.log" || true
+            exit 27
+          fi
           grep -Fxq browser "$qa/agent-tool-surface"
           grep -Fq OPENCLAW_AGENT_TOOL_SURFACE_OK "$qa/agent.json"
           echo OPENCLAW_AGENT_BROWSER_ONLY_CONFIRMED
