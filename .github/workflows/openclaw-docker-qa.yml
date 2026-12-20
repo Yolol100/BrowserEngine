@@ -37,7 +37,7 @@ jobs:
             "gateway": {"mode": "local", "bind": "loopback", "port": 18793, "auth": {"mode": "token"}},
             "models": {"mode":"replace","providers":{"localfixture":{"baseUrl":"http://127.0.0.1:18794/v1","apiKey":"fixture-not-a-secret","api":"openai-completions","models":[{"id":"fixture","name":"Fixture","input":["text"],"contextWindow":32000,"maxTokens":2048}]}}},
             "agents": {"defaults": {"model":{"primary":"localfixture/fixture"},"sandbox": {"mode": "all", "scope": "session", "workspaceAccess": "none"}}},
-            "tools": {"allow": ["browser"], "deny": ["exec", "process", "read", "write", "edit", "apply_patch", "web_fetch", "web_search", "message"]},
+            "tools": {"sandbox":{"tools":{"allow":["browser"],"deny":["exec","process","read","write","edit","apply_patch","message"]}}, "allow": ["browser"], "deny": ["exec", "process", "read", "write", "edit", "apply_patch", "web_fetch", "web_search", "message"]},
             "browser": {
               "enabled": true, "defaultProfile": "qa", "noSandbox": false,
               "ssrfPolicy": {"dangerouslyAllowPrivateNetwork": false, "allowedHostnames": ["127.0.0.1"]},
