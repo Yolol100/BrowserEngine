@@ -1,0 +1,22 @@
+name: Docker isolation smoke
+'on':
+  push:
+    branches:
+      - qa/openclaw-docker-smoke
+permissions: {}
+jobs:
+  docker-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify Docker on the GitHub-hosted VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker version --format 'Docker daemon {{.Server.Version}}'
+          docker pull docker.io/library/busybox:1.37
+          image="$(docker image inspect --format '{{index .RepoDigests 0}}' docker.io/library/busybox:1.37)"
+          [[ "$image" =~ ^(docker\.io/library/)?busybox@sha256:[a-f0-9]{64}$ ]]
+          result="$(docker run --rm --pull=never --network=none --read-only --user=65534:65534 --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=32 --memory=64m "$image" sh -ceu 'test "$(id -u)" = 65534; set -- /sys/class/net/*; test "$#" = 1; test "$1" = /sys/class/net/lo; echo DOCKER_FIXTURE_OK')"
+          test "$result" = DOCKER_FIXTURE_OK
+          printf 'Docker isolation fixture: %s (%s)\n' "$result" "$image"
